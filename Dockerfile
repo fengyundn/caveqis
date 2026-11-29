@@ -2,13 +2,13 @@ FROM python:3.14.10-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c
 
 LABEL org.opencontainers.image.title="CAVEQIS" \
       org.opencontainers.image.description="Browser-based mathematical toolbox" \
-      org.opencontainers.image.version="1.2.0"
+      org.opencontainers.image.version="1.5.0"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
-COPY app.py calculation.py engine.py equation_solver.py ./
+COPY app.py calculation.py engine.py equation_solver.py caveqis_mcp.py ./
 COPY static/ ./static/
 
 USER 10001:10001

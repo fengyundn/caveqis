@@ -1,5 +1,6 @@
 package xyz.caveqis.mobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -7,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -33,8 +35,13 @@ import android.widget.FrameLayout;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -112,9 +119,12 @@ public final class MainActivity extends Activity {
     }
 
     private void applySystemTheme(Configuration configuration) {
-        boolean dark = systemDark(configuration);
-        int background = Color.parseColor(dark ? "#121622" : "#F4F6FC");
-        web.setBackgroundColor(background);
+        applyBarTheme(systemDark(configuration));
+    }
+
+    private void applyBarTheme(boolean dark) {
+        int background = Color.parseColor(dark ? "#121622" : "#E7EEFF");
+        if (web != null) web.setBackgroundColor(background);
         getWindow().getDecorView().setBackgroundColor(background);
         if (Build.VERSION.SDK_INT < 35) {
             getWindow().setStatusBarColor(background);
@@ -136,8 +146,24 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         if (web == null) return;
-        applySystemTheme(configuration);
         web.evaluateJavascript("window.dispatchEvent(new Event('caveqis-system-theme'))", null);
+    }
+
+    private static boolean isAllowedRepoUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        Uri uri = Uri.parse(raw);
+        if (!"https".equalsIgnoreCase(uri.getScheme())
+            || !"github.com".equalsIgnoreCase(uri.getHost())
+            || uri.getUserInfo() != null
+            || uri.getPort() != -1) {
+            return false;
+        }
+        String path = uri.getPath();
+        if (path == null) return false;
+        for (String segment : path.split("/")) {
+            if ("..".equals(segment)) return false;
+        }
+        return "/fengyundn/caveqis".equals(path) || path.startsWith("/fengyundn/caveqis/");
     }
 
     private static boolean isLocal(Uri uri) {
@@ -223,12 +249,52 @@ public final class MainActivity extends Activity {
             return systemDark(getResources().getConfiguration());
         }
 
+        @JavascriptInterface public void setTheme(boolean dark) {
+            main.post(() -> applyBarTheme(dark));
+        }
+
         @JavascriptInterface public void configureMcp(int id, boolean enabled) {
-            main.post(() -> sendMcpConfiguration(id, enabled && foreground));
+            main.post(() -> {
+                if (enabled) {
+                    if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
+                    }
+                    Intent fg = new Intent(MainActivity.this, CalculationService.class);
+                    fg.setAction(CalculationService.ACTION_START_MCP_FG);
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(fg);
+                        else startService(fg);
+                    } catch (RuntimeException ignored) {
+                        // Fall back to bound service execution if OS restricts background start.
+                    }
+                }
+                sendMcpConfiguration(id, enabled);
+            });
+        }
+
+        @JavascriptInterface public void openExternal(String url) {
+            if (!isAllowedRepoUrl(url)) return;
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException ignored) {
+                    // Ignore when no browser is available on the device.
+                }
+            });
+        }
+
+        @JavascriptInterface public void checkUpdate(int id) {
+            new Thread(() -> {
+                String payload = fetchLatestReleaseJson();
+                main.post(() -> dispatchUpdateResult(id, payload));
+            }, "caveqis-update-check").start();
         }
 
         @JavascriptInterface public void saveFile(String name, String type, String encoded) {
-            if (!name.matches("[^/\\\\]{1,180}") || encoded.length() > MAX_EXPORT
+            if (name == null || !name.matches("[^\\x00-\\x1f/\\\\]{1,180}")
+                || ".".equals(name) || "..".equals(name)
+                || encoded == null || encoded.length() > MAX_EXPORT
                 || !(type.equals("image/png") || type.equals("application/json") || type.equals("text/csv"))) {
                 main.post(() -> notifyFile("save-error"));
                 return;
@@ -301,6 +367,57 @@ public final class MainActivity extends Activity {
             + JSONObject.quote(result) + ")", null);
     }
 
+    private void dispatchUpdateResult(int id, String result) {
+        if (web != null) web.evaluateJavascript("window.CaveqisPlatform?.receiveUpdate(" + id + ", "
+            + JSONObject.quote(result) + ")", null);
+    }
+
+    private static String fetchLatestReleaseJson() {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL("https://api.github.com/repos/fengyundn/caveqis/releases/latest");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "CAVEQIS/" + BuildConfig.VERSION_NAME);
+            if (conn.getResponseCode() != 200 || !"api.github.com".equalsIgnoreCase(conn.getURL().getHost())) {
+                return "{\"ok\":false}";
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                int read;
+                int total = 0;
+                while ((read = in.read(buffer)) != -1 && total < 65536) {
+                    out.write(buffer, 0, read);
+                    total += read;
+                }
+            }
+            JSONObject release = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            String tag = release.optString("tag_name", "").trim();
+            if (tag.isEmpty()) return "{\"ok\":false}";
+            String htmlUrl = release.optString("html_url", "");
+            if (!isAllowedRepoUrl(htmlUrl)) {
+                htmlUrl = "https://github.com/fengyundn/caveqis/releases";
+            }
+            JSONObject result = new JSONObject();
+            result.put("ok", true);
+            result.put("currentVersion", BuildConfig.VERSION_NAME);
+            result.put("latestVersion", tag.replaceFirst("^[vV]", ""));
+            result.put("releaseName", release.optString("name", tag));
+            result.put("releaseUrl", htmlUrl);
+            result.put("publishedAt", release.optString("published_at", ""));
+            return result.toString();
+        } catch (Exception ignored) {
+            return "{\"ok\":false}";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     @Override protected void onStart() {
         super.onStart();
         foreground = true;
@@ -308,7 +425,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         foreground = false;
-        sendMcpConfiguration(0, false);
         super.onStop();
     }
 
@@ -367,6 +483,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (isFinishing()) sendMcpConfiguration(0, false);
         if (bound) unbindService(connection);
         if (fileChooser != null) fileChooser.onReceiveValue(null);
         main.removeCallbacksAndMessages(null);

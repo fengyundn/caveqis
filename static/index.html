@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" translate="no" class="notranslate">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="google" content="notranslate">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#5652ce">
   <meta name="description" content="A math toolbox for equations, interactive graphs, calculus, dates and unit conversions.">
   <title>Calculations · CAVEQIS</title>
@@ -26,7 +27,28 @@
 </head>
 <body>
   <div class="app-splash" id="app-splash" aria-hidden="true" hidden>
-    <div class="app-splash-brand"><img src="static/caveqis.png" alt="" width="78" height="78"><span>CAVEQIS</span></div>
+    <div class="splash-aurora splash-aurora-a"></div>
+    <div class="splash-aurora splash-aurora-b"></div>
+    <div class="splash-glyphs" aria-hidden="true">
+      <span class="splash-glyph g1">∫</span>
+      <span class="splash-glyph g2">∑</span>
+      <span class="splash-glyph g3">π</span>
+      <span class="splash-glyph g4">√</span>
+      <span class="splash-glyph g5">∞</span>
+      <span class="splash-glyph g6">∂</span>
+    </div>
+    <div class="app-splash-brand">
+      <div class="splash-emblem">
+        <span class="splash-ripple r1"></span>
+        <span class="splash-ripple r2"></span>
+        <div class="splash-droplet">
+          <img src="static/caveqis.png" alt="" width="78" height="78">
+        </div>
+      </div>
+      <span class="splash-title">CAVEQIS</span>
+      <span class="splash-version">v1.5.0</span>
+      <div class="splash-beam"><span></span></div>
+    </div>
   </div>
   <script src="static/startup.js"></script>
   <aside class="sidebar" id="sidebar">
@@ -43,6 +65,8 @@
       <button type="button" class="nav-item" data-category="graph"><span class="nav-icon" aria-hidden="true">⌁</span><span data-text="图表">Graphing</span></button>
       <button type="button" class="nav-item" id="help-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">?</span><span data-text="使用指南">Guide</span></button>
       <button type="button" class="nav-item" data-category="settings"><span class="nav-icon" aria-hidden="true">⚙</span><span data-text="设置">Settings</span></button>
+      <button type="button" class="nav-item nav-item-update" id="check-update-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">↻</span><span data-text="更新检查">Updates</span><span class="nav-version-badge">v1.5.0</span></button>
+      <button type="button" class="nav-item" id="about-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">ⓘ</span><span data-text="关于">About</span></button>
     </nav>
     <div class="sidebar-bottom"><span class="engine-dot"></span><span data-text="由 SymPy 提供计算支持">Powered by SymPy</span></div>
   </aside>
@@ -78,7 +102,7 @@
         <aside class="support-column">
           <section class="card examples-card"><div class="card-heading"><h2 data-text="试试这些">Try these</h2></div><p class="support-intro" data-text="点击示例填入各输入框">Click an example to fill the input fields.</p><div id="examples"></div></section>
           <section class="card syntax-card"><div class="card-heading"><h2 data-text="输入小贴士">Input tips</h2><span class="syntax-symbol" aria-hidden="true">{ }</span></div><div id="syntax-tips"></div><button type="button" class="full-guide" id="help-syntax" data-text="查看输入指南">View input guide</button></section>
-          <section class="card history-card"><div class="card-heading"><h2><span data-text="最近计算">Recent calculations</span> <span class="history-count" id="history-count">0</span></h2><button type="button" class="text-button" id="clear-history" data-text="清空">Clear</button></div><div id="history-list"></div><p class="history-footer" data-text="历史仅保存在当前浏览器">History is saved in this browser.</p></section>
+          <section class="card history-card"><div class="card-heading"><h2><span data-text="最近计算">Recent calculations</span> <span class="history-count" id="history-count">0</span></h2><button type="button" class="text-button" id="clear-history" data-text="清空">Clear</button></div><div class="history-search-wrap" id="history-search-wrap" hidden><input id="history-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="搜索历史记录…" data-aria="搜索历史记录" placeholder="Search history…" aria-label="Search history"></div><div id="history-list"></div><p class="history-footer" data-text="历史仅保存在当前设备">History is saved locally on this device.</p></section>
         </aside>
       </div>
 
@@ -94,19 +118,25 @@
           <label for="startup-animation" data-text="启动动画">Startup animation</label>
           <input id="startup-animation" type="checkbox" role="switch" checked>
         </div>
-        <div class="app-setting-row" id="close-behavior-row" hidden>
+        <div class="app-setting-row">
+          <label for="reduce-transparency" data-text="减弱透明效果">Reduce transparency</label>
+          <input id="reduce-transparency" type="checkbox" role="switch">
+        </div>
+        <p class="field-hint setting-row-hint" data-text="关闭多层毛玻璃模糊，在低配设备或省电模式下更流畅。">Disables multi-layer glass blur for smoother performance and lower power use.</p>
+        <div class="app-setting-row" id="close-behavior-row">
           <label for="close-behavior" data-text="关闭时">When closing</label>
           <select id="close-behavior">
             <option value="background" data-text="最小化到后台">Minimize to background</option>
             <option value="quit" data-text="直接退出">Quit</option>
           </select>
         </div>
+        <p id="close-behavior-hint" class="field-hint setting-row-hint" hidden></p>
         <div id="mcp-mobile-settings" hidden>
           <div class="app-setting-row">
             <label for="mcp-enable" data-text="开启本机 MCP">Enable local MCP</label>
             <input id="mcp-enable" type="checkbox" role="switch">
           </div>
-          <p class="field-hint" data-text="仅供本机应用连接，退出前台时自动关闭。">For apps on this device. Stops when CAVEQIS leaves the foreground.</p>
+          <p id="mcp-hint" class="field-hint" data-text="仅供本机应用连接，退出前台时自动关闭。">For apps on this device. Stops when CAVEQIS leaves the foreground.</p>
           <p id="mcp-status" class="field-hint" role="status"></p>
           <div id="mcp-details" hidden><code id="mcp-url"></code> <button type="button" class="text-button" id="mcp-copy" data-text="复制 MCP 配置">Copy MCP configuration</button></div>
         </div>
@@ -209,7 +239,9 @@
               </label>
               <div class="graph-edit-keys" id="graph-edit-keys"></div>
             </div>
+            <div class="mobile-digit-strip" id="graph-digit-keys" role="group" data-aria="数字键盘" aria-label="Number strip"></div>
             <div class="graph-key-grid" id="graph-key-grid"></div>
+            <div class="keypad-structure" id="graph-structure-keys"></div>
             <button type="button" class="text-button graph-formula-button" data-formula-builder="graph" data-text="插入公式模板">Insert formula template</button>
           </details>
           <div id="graph-parameters" hidden>
@@ -314,6 +346,71 @@
       <button type="button" class="icon-button" id="close-help" aria-label="Close guide" data-aria="关闭指南">✕</button>
     </div>
     <div class="help-body" id="help-content"></div>
+  </dialog>
+
+  <dialog id="update-dialog" class="liquid-sheet" aria-labelledby="update-title">
+    <div class="dialog-header">
+      <div>
+        <h2 id="update-title" data-text="检查更新">Check for updates</h2>
+        <p class="sheet-subtitle"><span data-text="当前版本">Current version</span> <strong id="update-current-version">v1.5.0</strong></p>
+      </div>
+      <button type="button" class="icon-button" id="close-update" aria-label="Close" data-aria="关闭">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div class="update-status-card" id="update-status-card" role="status" aria-live="polite">
+        <p id="update-status-text" data-text="点击下方按钮手动检查 GitHub 最新版本。">Click below to manually check for the latest release on GitHub.</p>
+        <p id="update-status-detail" class="field-hint"></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="primary-button" id="update-check-now" data-text="手动检查更新">Check now</button>
+        <button type="button" class="graph-add" id="update-open-release" data-text="前往发布页" hidden>Open release page</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="about-dialog" class="liquid-sheet" aria-labelledby="about-title">
+    <div class="dialog-header">
+      <div>
+        <h2 id="about-title" data-text="关于">About</h2>
+      </div>
+      <button type="button" class="icon-button" id="close-about" aria-label="Close" data-aria="关闭">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div class="about-links" id="about-links">
+        <button type="button" class="about-item" id="about-source">
+          <span class="about-item-main">
+            <strong data-text="源代码">Source code</strong>
+          </span>
+          <span class="about-item-arrow" aria-hidden="true">↗</span>
+        </button>
+        <button type="button" class="about-item" id="about-feedback">
+          <span class="about-item-main">
+            <strong data-text="反馈">Feedback</strong>
+          </span>
+          <span class="about-item-arrow" aria-hidden="true">↗</span>
+        </button>
+        <button type="button" class="about-item" id="about-privacy" aria-expanded="false" aria-controls="privacy-policy-panel">
+          <span class="about-item-main">
+            <strong data-text="隐私政策">Privacy policy</strong>
+          </span>
+          <span class="about-item-arrow" aria-hidden="true">▾</span>
+        </button>
+        <button type="button" class="about-item" id="about-ios-guide" aria-expanded="false" aria-controls="ios-guide-panel" hidden>
+          <span class="about-item-main">
+            <strong data-text="重要提示">Important notice</strong>
+          </span>
+          <span class="about-item-arrow" aria-hidden="true">▾</span>
+        </button>
+      </div>
+      <section class="privacy-policy-panel" id="privacy-policy-panel" hidden>
+        <h3 data-text="隐私政策与使用声明">Privacy policy &amp; terms of use</h3>
+        <div id="privacy-policy-content"></div>
+      </section>
+      <section class="privacy-policy-panel" id="ios-guide-panel" hidden>
+        <h3 data-text="iOS 安装与自动续签指南">iOS installation &amp; auto-refresh guide</h3>
+        <div id="ios-guide-content"></div>
+      </section>
+    </div>
   </dialog>
   <div class="toast" id="toast" role="status" hidden></div>
 </body>

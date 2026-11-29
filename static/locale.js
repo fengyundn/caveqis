@@ -77,9 +77,29 @@ const englishText = {
   "小数位数": "Decimal places", "小数位数须为 0～50 的整数。": "Enter a whole number from 0 to 50 for decimal places.",
   "颜色主题": "Color theme", "跟随系统": "System", "浅色": "Light", "深色": "Dark",
   "设置": "Settings", "外观与启动": "Appearance and startup", "启动动画": "Startup animation",
+  "减弱透明效果": "Reduce transparency",
+  "关闭多层毛玻璃模糊，在低配设备或省电模式下更流畅。": "Disables multi-layer glass blur for smoother performance and lower power use.",
+  "数字键盘": "Number strip",
+  "搜索历史记录…": "Search history…", "搜索历史记录": "Search history",
+  "未找到匹配的历史记录": "No matching history entries",
+  "置顶": "Pin", "取消置顶": "Unpin", "已删除该条记录": "History entry removed",
+  "历史仅保存在当前设备": "History is saved locally on this device.",
+  "检查更新": "Check for updates", "更新检查": "Updates", "关于": "About", "当前版本": "Current version",
+  "手动检查更新": "Check now", "正在检查更新…": "Checking for updates…",
+  "点击下方按钮手动检查 GitHub 最新版本。": "Click below to manually check for the latest release on GitHub.",
+  "前往发布页": "Open release page", "当前已是最新版本。": "You are already using the latest version.",
+  "发现新版本": "New version available", "检查更新失败，请稍后重试或前往发布页查看。": "Could not check for updates. Try again later or open the releases page.",
+  "源代码": "Source code", "反馈": "Feedback", "隐私政策": "Privacy policy",
+  "隐私政策与使用声明": "Privacy policy & terms of use",
+  "重要提示": "Important notice",
+  "iOS 安装与自动续签指南": "iOS installation & auto-refresh guide",
   "关闭时": "When closing", "最小化到后台": "Minimize to background", "直接退出": "Quit",
+  "此选项在桌面端和 Android 生效；iOS 由系统手势管理退回后台或退出。": "Applies on desktop and Android. On iOS, backgrounding and closing are managed by the system.",
+  "此选项在桌面端和 Android 客户端中生效，网页端由浏览器标签页控制。": "Applies in desktop and Android apps. In a browser, closing is handled by the browser tab.",
   "开启本机 MCP": "Enable local MCP", "复制 MCP 配置": "Copy MCP configuration",
   "仅供本机应用连接，退出前台时自动关闭。": "For apps on this device. Stops when CAVEQIS leaves the foreground.",
+  "仅供本机应用连接；开启后可在切换应用时通过通知栏保活运行，关闭开关或划掉应用即停止。": "For apps on this device. Stays active via a background notification while you switch apps; turn off or swipe away CAVEQIS to stop.",
+  "仅供本机应用连接。受 iOS 后台限制，仅在前台或 iPad 分屏时保持运行。": "For apps on this device. Due to iOS background limits, local MCP runs only in the foreground or iPad Split View.",
   "MCP 服务无法启动。": "Could not start the MCP server.", "MCP 配置已复制": "MCP configuration copied",
   "求解的未知数": "Unknowns to solve for", "每行输入一个方程。": "Enter one equation per line.",
   "多个未知数用逗号分隔。未知函数可写为 y(x)。留空时自动识别。": "Separate unknowns with commas. For an unknown function, use y(x). Leave blank to detect them automatically.",
@@ -119,7 +139,8 @@ const englishText = {
 
 let language = "en";
 function tr(zh) {
-  return language === "zh" ? zh : (englishText[zh] ?? englishResultText[zh] ?? zh);
+  if (language === "zh") return zh === "更新检查" ? "检查更新" : zh;
+  return englishText[zh] ?? englishResultText[zh] ?? zh;
 }
 function bilingual(en, zh) { return language === "zh" ? zh : en; }
 
@@ -128,6 +149,7 @@ function localizeShell() {
   for (const element of document.querySelectorAll("[data-text]")) element.textContent = tr(element.dataset.text);
   for (const element of document.querySelectorAll("[data-aria]")) element.setAttribute("aria-label", tr(element.dataset.aria));
   for (const element of document.querySelectorAll("[data-title]")) element.title = tr(element.dataset.title);
+  for (const element of document.querySelectorAll("[data-placeholder]")) element.placeholder = tr(element.dataset.placeholder);
   document.querySelector("#language-select").value = language;
 }
 

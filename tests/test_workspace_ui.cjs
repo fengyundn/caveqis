@@ -42,7 +42,7 @@ test("native close behavior defaults to background and saves the quit choice",()
   const android=workspace({hash:"#settings",android:true});
   const browser=workspace({hash:"#settings"});
   try {
-    assert.equal(browser.$("#close-behavior-row").hidden,true);
+    assert.equal(browser.$("#close-behavior-row").hidden,false);
     assert.deepEqual(desktop.windowOptions,[["background","en"]]);
     assert.equal(android.window.CaveqisPlatform.handleBack(),"background");
     android.$("#sidebar").classList.add("open");
@@ -100,13 +100,14 @@ test("Android keeps the chart and sliders together and follows the native theme"
   } finally {app.close();}
 });
 
-test("Linux places parameter sliders below the graph and Windows keeps the original panel order",()=>{
+test("Windows, Linux, and macOS all place parameter sliders below the graph inside the chart card",()=>{
   const linux=workspace({hash:"#graph",userAgent:"Mozilla/5.0 (X11; Linux x86_64) Electron/45.4.1"});
   const windows=workspace({hash:"#graph",userAgent:"Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1"});
   try {
     assert.equal(linux.$("#graph-parameters").parentElement,linux.$(".graph-chart-card"));
-    assert.equal(windows.$("#graph-parameters").parentElement,windows.$(".graph-editor"));
+    assert.equal(windows.$("#graph-parameters").parentElement,windows.$(".graph-chart-card"));
     assert.equal(windows.$(".graph-chart-card").parentElement,windows.$("#graph-panel"));
+    assert.ok(windows.window.document.documentElement.classList.contains("win-app"));
   } finally {linux.close();windows.close();}
 });
 
@@ -131,7 +132,7 @@ test("settings turn off the next startup animation while language stays in the t
     let hideSplash;
     const originalTimer=app.window.setTimeout;
     app.window.setTimeout=(callback,delay)=>{
-      assert.equal(delay,750);
+      assert.equal(delay,1350);
       hideSplash=callback;
     };
     app.window.eval(startup);
@@ -788,5 +789,190 @@ test("determinants have a separate category and still insert into an equation",(
     input.setSelectionRange(0,1);
     app.$('[data-operator="det"]').click();
     assert.equal(input.value,"det([x,2],[3,4])=2");
+  } finally {app.close();}
+});
+
+test("math keypads place basic arithmetic operators and parentheses first across workspaces",()=>{
+  const app=workspace();
+  try {
+    const firstKeys = (selector, count=7) => [...app.$(selector).querySelectorAll("button")].slice(0,count).map(b=>b.textContent);
+    const structureKeys = selector => [...app.$(selector).querySelectorAll("button")].map(b=>b.textContent);
+    const expected = ["+","−","×","÷","=","(",")"];
+    assert.deepEqual(firstKeys('[data-for="expression"] .keypad'),expected);
+    assert.deepEqual(structureKeys('[data-for="expression"] .keypad-structure').slice(-4),["( )","[ ]","{ }","⌫"]);
+    app.$('[data-category="equations"]').click();
+    assert.deepEqual(firstKeys('[data-for="expression"] .keypad'),expected);
+    app.chooseType("integral");
+    app.change("definite");
+    assert.deepEqual(firstKeys('[data-for="expression"] .keypad'),expected);
+    assert.deepEqual(firstKeys('[data-for="lower"] .keypad'),expected);
+    app.$('[data-category="graph"]').click();
+    assert.deepEqual(firstKeys("#graph-key-grid"),expected);
+    assert.deepEqual(structureKeys("#graph-structure-keys").slice(-3),["( )","[ ]","{ }"]);
+  } finally {app.close();}
+});
+
+test("macOS and iOS keep the coordinate plane and parameter sliders visible together",()=>{
+  const mac=workspace({hash:"#graph",userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Electron/45.4.1"});
+  try {
+    assert.ok(mac.window.document.documentElement.classList.contains("mac-app"));
+    assert.equal(mac.$("#graph-parameters").parentElement,mac.$(".graph-chart-card"));
+  } finally {mac.close();}
+
+  const dom=new JSDOM(fs.readFileSync(path.join(root,"static/index.html"),"utf8"),{url:"http://127.0.0.1:8765/#graph",runScripts:"outside-only",pretendToBeVisual:true});
+  try {
+    const {window}=dom;
+    window.__caveqisIOS = true;
+    window.Worker = class { addEventListener(){} postMessage(){} terminate(){} };
+    window.matchMedia = () => ({matches:false});
+    window.eval(fs.readFileSync(path.join(root,"static/math-input.js"),"utf8"));
+    const scripts = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-tool.js","formula-builder.js"]
+      .map(s => fs.readFileSync(path.join(root,"static",s),"utf8"));
+    scripts.push(fs.readFileSync(path.join(root,"ios/web/ios.js"),"utf8"));
+    scripts.push(fs.readFileSync(path.join(root,"static/app.js"),"utf8"));
+    window.eval(scripts.join("\n"));
+    assert.ok(window.document.documentElement.classList.contains("mobile-app"));
+    assert.ok(window.document.documentElement.classList.contains("ios-app"));
+    assert.equal(window.document.querySelector("#mcp-mobile-settings").hidden,false);
+    assert.equal(window.document.querySelector("#about-ios-guide").hidden,false);
+    window.document.querySelector("#about-ios-guide").click();
+    assert.equal(window.document.querySelector("#ios-guide-panel").hidden,false);
+    assert.match(window.document.querySelector("#ios-guide-content").textContent,/SideStore.*Shortcuts/is);
+    const langSelect = window.document.querySelector("#language-select");
+    langSelect.value = "zh";
+    langSelect.dispatchEvent(new window.Event("change", {bubbles:true}));
+    assert.match(window.document.querySelector("#ios-guide-content").textContent,/SideStore.*快捷指令/su);
+    const chart = window.document.querySelector(".graph-chart-card");
+    assert.equal(chart.nextElementSibling.id,"graph-parameters");
+  } finally {dom.window.close();}
+});
+
+test("sidebar check for updates and about dialogs work with version, links, and non-commercial policy",async()=>{
+  const opened = [];
+  const app=workspace({desktop:true});
+  try {
+    app.window.CaveqisDesktop.openExternal = async url => opened.push(url);
+    app.window.CaveqisDesktop.checkUpdate = async () => ({
+      ok:true, currentVersion:"1.5.0", latestVersion:"1.6.0",
+      releaseName:"CAVEQIS 1.6.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0"
+    });
+    const updateBtn = app.$("#check-update-sidebar");
+    assert.match(updateBtn.textContent,/v1\.5\.0/);
+    const updateDialog = app.$("#update-dialog");
+    updateDialog.showModal = () => { updateDialog.open = true; };
+    updateDialog.close = () => { updateDialog.open = false; };
+    updateBtn.click();
+    assert.equal(updateDialog.open,true);
+    app.$("#update-check-now").click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(app.$("#update-status-text").textContent,/1\.6\.0/);
+    assert.equal(app.$("#update-open-release").hidden,false);
+    app.$("#update-open-release").click();
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0");
+
+    const aboutDialog = app.$("#about-dialog");
+    aboutDialog.showModal = () => { aboutDialog.open = true; };
+    aboutDialog.close = () => { aboutDialog.open = false; };
+    app.$("#about-sidebar").click();
+    assert.equal(aboutDialog.open,true);
+    assert.equal([...app.$("#about-links").querySelectorAll(".about-item")].filter(el => !el.hidden).length,3);
+    assert.equal(app.$("#about-ios-guide").hidden,true);
+    assert.equal(app.$("#about-links").querySelectorAll("small").length,0);
+    app.$("#about-source").click();
+    app.$("#about-feedback").click();
+    assert.equal(opened.at(-2),"https://github.com/fengyundn/caveqis");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/issues");
+    app.$("#about-privacy").click();
+    assert.equal(app.$("#privacy-policy-panel").hidden,false);
+    assert.match(app.$("#privacy-policy-content").textContent,/commercial purposes.*may charge fees/i);
+    app.setLanguage("zh");
+    assert.match(app.$("#privacy-policy-content").textContent,/允许.*商业用途.*收费/u);
+  } finally {app.close();}
+});
+
+test("mobile digit strip, collapsed graph keyboard, slider step precision, theme bar sync, and reduce transparency work",()=>{
+  const themes = [];
+  const android = workspace({hash:"#graph",android:true});
+  try {
+    android.window.CaveqisNative.setTheme = dark => themes.push(dark);
+    assert.equal(android.$("#graph-keyboard").open, false);
+    assert.deepEqual([...android.$("#graph-digit-keys").children].map(b => b.textContent),
+      ["1","2","3","4","5","6","7","8","9","0","."]);
+    android.$('[data-category="calculate"]').click();
+    const strip = android.$('[data-for="expression"] .mobile-digit-strip');
+    assert.ok(strip);
+    assert.deepEqual([...strip.children].map(b => b.textContent),
+      ["1","2","3","4","5","6","7","8","9","0","."]);
+    strip.children[0].click();
+    strip.children[10].click();
+    strip.children[4].click();
+    assert.equal(android.$("#expression").value, "1.5");
+
+    android.$('[data-category="graph"]').click();
+    const library = android.$("#graph-library");
+    library.showModal = () => { library.open = true; };
+    library.close = () => { library.open = false; };
+    android.$("#graph-examples").click();
+    android.$('[data-graph-example="sliders"]').click();
+    const rangeInput = android.$('[data-parameter="a"] input[type="range"]');
+    const numInput = android.$('[data-parameter="a"] input[type="number"]');
+    assert.equal(rangeInput.step, "0.05");
+    rangeInput.value = "6.229796";
+    rangeInput.dispatchEvent(new android.window.Event("input", {bubbles:true}));
+    assert.equal(numInput.value, "6.25");
+
+    android.$('[data-category="settings"]').click();
+    const themeSelect = android.$("#theme-select");
+    themeSelect.value = "dark";
+    themeSelect.dispatchEvent(new android.window.Event("change"));
+    assert.equal(themes.at(-1), true);
+    themeSelect.value = "light";
+    themeSelect.dispatchEvent(new android.window.Event("change"));
+    assert.equal(themes.at(-1), false);
+
+    const reduceToggle = android.$("#reduce-transparency");
+    assert.equal(reduceToggle.checked, false);
+    reduceToggle.click();
+    assert.equal(android.window.document.body.classList.contains("reduce-transparency"), true);
+    assert.equal(JSON.parse(android.window.localStorage.getItem("caveqis-reduce-transparency")), true);
+    assert.equal(android.$("#close-behavior-hint").hidden, true);
+  } finally {android.close();}
+
+  const browser = workspace({hash:"#settings"});
+  try {
+    assert.equal(browser.$("#close-behavior-hint").hidden, false);
+    assert.match(browser.$("#close-behavior-hint").textContent, /browser/i);
+    browser.setLanguage("zh");
+    assert.match(browser.$("#close-behavior-hint").textContent, /网页端/);
+  } finally {browser.close();}
+});
+
+test("history supports search, pinning, single-item deletion, and up to 50 entries",()=>{
+  const result = {ok:true, items:[{label:"result", text:"42", latex:"42"}], notes:[]};
+  const entries = Array.from({length: 12}, (_, i) => ({
+    category: "calculate",
+    data: {category:"calculate", operation:"evaluate", expression:`x + ${i}`},
+    result,
+    time: 1000 + i * 1000,
+  }));
+  const app = workspace({history: entries});
+  try {
+    assert.equal(app.$("#history-count").textContent, "12");
+    assert.equal(app.window.document.querySelectorAll(".history-entry").length, 12);
+    assert.equal(app.$("#history-search-wrap").hidden, false);
+
+    app.$('[data-history-pin="5"]').click();
+    assert.equal(app.window.document.querySelector(".history-entry").dataset.history, "5");
+
+    const search = app.$("#history-search");
+    search.value = "x + 11";
+    search.dispatchEvent(new app.window.Event("input", {bubbles:true}));
+    assert.equal(app.window.document.querySelectorAll(".history-entry").length, 1);
+    assert.equal(app.$(".history-expression").textContent, "x + 11");
+
+    search.value = "";
+    search.dispatchEvent(new app.window.Event("input", {bubbles:true}));
+    app.$('[data-history-delete="5"]').click();
+    assert.equal(app.$("#history-count").textContent, "11");
   } finally {app.close();}
 });

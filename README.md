@@ -2,7 +2,7 @@
 
 # CAVEQIS
 
-An offline mathematics toolbox for symbolic and numerical calculations, equation solving, and interactive graphing. CAVEQIS runs on Windows, Linux, and Android without an account.
+An offline mathematics toolbox for symbolic and numerical calculations, equation solving, and interactive graphing. CAVEQIS runs on Windows, Linux, macOS, Android, and iOS without an account.
 
 [Downloads](#downloads) · [Documentation](#documentation) · [Report an issue](https://github.com/fengyundn/caveqis/issues)
 
@@ -12,15 +12,17 @@ An offline mathematics toolbox for symbolic and numerical calculations, equation
 
 ## Downloads
 
-Download an installer from the [CAVEQIS 1.2.0 release](https://github.com/fengyundn/caveqis/releases/tag/v1.2.0).
+Download an installer from the [CAVEQIS 1.5.0 release](https://github.com/fengyundn/caveqis/releases/tag/v1.5.0).
 
 | Platform | Installer |
 | --- | --- |
-| Windows 10 and 11 (x64) | [Download Windows installer](https://github.com/fengyundn/caveqis/releases/download/v1.2.0/CAVEQIS-Setup-1.2.0-win-x64.exe) |
-| Linux (amd64) | [Download Linux `.deb`](https://github.com/fengyundn/caveqis/releases/download/v1.2.0/CAVEQIS-1.2.0-linux-amd64.deb) |
-| Android 7 or later (arm64 or x86-64) | [Download Android `.apk`](https://github.com/fengyundn/caveqis/releases/download/v1.2.0/CAVEQIS-1.2.0-android.apk) |
+| Windows 10 and 11 (x64) | [Download Windows installer](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/CAVEQIS-Setup-1.5.0-win-x64.exe) |
+| Linux (amd64) | [Download Linux `.deb`](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/CAVEQIS-1.5.0-linux-amd64.deb) |
+| macOS 12+ (Apple Silicon, ad-hoc signed) | [Download macOS `.dmg`](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/CAVEQIS-1.5.0-macos-arm64.dmg) |
+| Android 7 or later (arm64 or x86-64) | [Download Android `.apk`](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/CAVEQIS-1.5.0-android.apk) |
+| iOS 15 or later (arm64, ad-hoc signed) | [Download iOS `.ipa`](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/CAVEQIS-1.5.0-ios.ipa) |
 
-Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/releases/download/v1.2.0/SHA256SUMS.txt). The [source archive](https://github.com/fengyundn/caveqis/releases/download/v1.2.0/CAVEQIS-1.2.0-source.zip) is also available.
+Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/releases/download/v1.5.0/SHA256SUMS.txt).
 
 ## Overview
 
@@ -36,8 +38,10 @@ Connect an AI client to the local calculation engine with the [MCP configuration
 ## Installing
 
 - **Windows.** Run the `.exe` and open **CAVEQIS** from the Start menu. The installer is unsigned, so Windows may show an unknown-publisher prompt.
-- **Linux.** On Debian 12 x86-64, run `sudo apt install ./CAVEQIS-1.2.0-linux-amd64.deb` from the download directory. Then open **CAVEQIS** from your application menu.
+- **Linux.** On Debian 12 x86-64, run `sudo apt install ./CAVEQIS-1.5.0-linux-amd64.deb` from the download directory. Then open **CAVEQIS** from your application menu.
+- **macOS.** Open `CAVEQIS-1.5.0-macos-arm64.dmg` and drag **CAVEQIS** into **Applications**. The bundle uses free ad-hoc signing (`codesign -s -`, not notarized). On first launch, double-click once, then open **System Settings → Privacy & Security** and choose **Open Anyway**.
 - **Android.** Open the `.apk` on your device to install it. If Android prompts you, allow app installation from the browser or file manager you used to open the file.
+- **iOS.** The `.ipa` is ad-hoc signed with offline SymPy bundled inside. Sideload it onto iPhone or iPad via **AltStore**, **SideStore**, **Sideloadly**, **TrollStore**, or Xcode (Personal Team).
 
 ## Run from source
 
@@ -56,7 +60,7 @@ On Linux, use `.venv/bin/python` in the last two commands. Open the local app at
 Run the published Linux amd64 browser image. [Docker Hub](https://hub.docker.com/r/fengyundn/caveqis/tags)
 
 ```sh
-docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:1.2.0
+docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:1.5.0
 ```
 
 To build from this checkout, run `docker build -t caveqis .` and use `caveqis` as the image name. Open `http://127.0.0.1:8765/` in your browser. The [deployment templates](deploy/) cover Nginx reverse proxying and a systemd service.

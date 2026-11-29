@@ -4,6 +4,7 @@
 
   const pending = new Map();
   const pendingMcp = new Map();
+  const pendingUpdates = new Map();
   let nextId = 1;
   const localized = (en, zh) => document.documentElement.lang.startsWith("zh") ? zh : en;
 
@@ -46,6 +47,7 @@
       finish?.(payload);
     },
     isSystemDark() { return native.isSystemDark(); },
+    setTheme(dark) { native.setTheme?.(Boolean(dark)); },
     configureMcp: typeof native.configureMcp === "function" ? enabled => new Promise(resolve => {
       const id = nextId++;
       const timer = setTimeout(() => {
@@ -63,6 +65,21 @@
       if (id === 0) window.dispatchEvent(new CustomEvent("caveqis-mcp-status",{detail:status}));
     },
     copyText(text) { native.copyText(text); },
+    openExternal(url) { native.openExternal?.(url); },
+    checkUpdate: typeof native.checkUpdate === "function" ? () => new Promise(resolve => {
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pendingUpdates.delete(id);
+        resolve({ ok: false });
+      }, 10000);
+      pendingUpdates.set(id, payload => { clearTimeout(timer); resolve(payload); });
+      native.checkUpdate(id);
+    }) : undefined,
+    receiveUpdate(id, payload) {
+      const finish = pendingUpdates.get(id);
+      pendingUpdates.delete(id);
+      try { finish?.(JSON.parse(payload)); } catch { finish?.({ ok: false }); }
+    },
     saveFile(name, blob) {
       const reader = new FileReader();
       reader.addEventListener("load", () => {

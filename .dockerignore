@@ -3,6 +3,7 @@
 !calculation.py
 !engine.py
 !equation_solver.py
+!caveqis_mcp.py
 !requirements.txt
 !static/
 !static/**

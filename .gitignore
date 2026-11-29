@@ -8,5 +8,12 @@ desktop/.build/
 desktop/dist/
 release/
 android/.gradle/
+android/dist/
 android/**/build/
 android/local.properties
+ios/.build/
+ios/dist/
+ios/CAVEQIS.xcodeproj/
+ios/CAVEQIS/Web/
+ios/CAVEQIS/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+.idea/
