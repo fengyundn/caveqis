@@ -3,6 +3,8 @@ name: Release CAVEQIS (5 Platforms)
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths: ['ios/**']
   workflow_dispatch:
     inputs:
       publish_release:
@@ -31,6 +33,7 @@ jobs:
           npm test
 
   windows:
+    if: github.event_name != 'pull_request'
     needs: tests
     runs-on: windows-latest
     steps:
@@ -50,6 +53,7 @@ jobs:
           path: desktop/dist/CAVEQIS-Setup-*-win-x64.exe
 
   linux:
+    if: github.event_name != 'pull_request'
     needs: tests
     runs-on: ubuntu-latest
     steps:
@@ -70,6 +74,7 @@ jobs:
           path: desktop/dist/CAVEQIS-*-linux-amd64.deb
 
   android:
+    if: github.event_name != 'pull_request'
     needs: tests
     runs-on: ubuntu-latest
     steps:
@@ -113,6 +118,7 @@ jobs:
           path: android/dist/CAVEQIS-*-android.apk
 
   macos:
+    if: github.event_name != 'pull_request'
     needs: tests
     runs-on: macos-latest
     steps:
@@ -147,6 +153,7 @@ jobs:
           path: ios/dist/CAVEQIS-*-ios.ipa
 
   release:
+    if: github.event_name != 'pull_request'
     needs: [windows, linux, android, macos, ios]
     runs-on: ubuntu-latest
     permissions:
@@ -173,11 +180,31 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           if [[ "$tag" != v* ]]; then tag="v1.5.0"; fi
+          ver="${tag#v}"
+          cat > /tmp/release-notes.md <<EOF
+          CAVEQIS ${ver} expands to all five platforms—Windows, Linux, macOS, Android, and iOS—with a redesigned iOS Liquid Glass interface (Light and Dark modes, plus a Reduce transparency option), a dynamic animated startup splash, and reordered math keypads that place \`+ − × ÷ = ( )\` first across calculations, equations, calculus, and graphing. Parameter sliders now stay visible alongside the coordinate plane on every platform, calculation history supports search, pinning, and up to 50 entries, and the sidebar adds manual update checks (\`${tag}\`) and an About dialog.
+
+          On mobile, Android gains an optional background notification service so local MCP stays active while switching apps, a compact on-screen digit strip (\`1–9 0 .\`), and system bar theme syncing. The new iOS edition bundles SymPy offline inside a local WebAssembly runtime with opt-in local MCP and an in-app installation guide. This release also includes cross-platform security hardening across local servers, external links, and update requests.
+
+          ### Downloads
+
+          Choose an installer from **Assets**.
+
+          - **Windows 10 and 11 (x64):** \`CAVEQIS-Setup-${ver}-win-x64.exe\`
+          - **Linux (amd64):** \`CAVEQIS-${ver}-linux-amd64.deb\`
+          - **macOS 12+ (Apple Silicon, ad-hoc signed):** \`CAVEQIS-${ver}-macos-arm64.dmg\`
+          - **Android 7+ (arm64 / x86-64):** \`CAVEQIS-${ver}-android.apk\`
+          - **iOS 15+ (arm64, ad-hoc signed):** \`CAVEQIS-${ver}-ios.ipa\`
+          - **Docker (Linux amd64 browser edition):** \`docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:${ver}\`
+
+          Use \`SHA256SUMS.txt\` in Assets to verify your download. The Windows installer is unsigned; macOS uses free ad-hoc signing (on first launch, open **System Settings → Privacy & Security → Open Anyway**); iOS uses free ad-hoc signing and can be sideloaded with **SideStore** (recommended with iOS Shortcuts for automatic 7-day refresh), **AltStore**, **Sideloadly**, or **TrollStore** (on supported iOS versions).
+          EOF
+          title="CAVEQIS ${ver} — Windows, Linux, macOS, Android, and iOS"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release-assets/* --clobber
+            gh release edit "$tag" --title "$title" --notes-file /tmp/release-notes.md
           else
             gh release create "$tag" release-assets/* \
-              --title "CAVEQIS ${tag} — Windows, Linux, Android, macOS, and iOS" \
-              --notes "CAVEQIS ${tag} adds macOS (.dmg, ad-hoc signed) and iOS (.ipa, offline SymPy, ad-hoc signed), iOS Liquid Glass UI, dynamic animated startup splash, reordered math keypads (+ − × ÷ ( ) first), simultaneous graph + slider visibility on all platforms, and sidebar Check for Updates & About." \
-              --target "$GITHUB_SHA"
+              --title "$title" \
+              --notes-file /tmp/release-notes.md
           fi
