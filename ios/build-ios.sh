@@ -29,6 +29,20 @@ if [[ ! -d "$app_bundle" ]]; then
     exit 1
 fi
 
+# Verify Info.plist retained our version, ATS local networking, and launch screen keys.
+python3 - "$app_bundle/Info.plist" "$version" <<'PY'
+import plistlib, sys
+plist_path, expected_ver = sys.argv[1], sys.argv[2]
+with open(plist_path, "rb") as fh:
+    plist = plistlib.load(fh)
+assert plist.get("CFBundleShortVersionString") == expected_ver, f"Unexpected version: {plist.get('CFBundleShortVersionString')}"
+assert plist.get("CFBundleVersion") == "150", f"Unexpected build: {plist.get('CFBundleVersion')}"
+assert plist.get("NSAppTransportSecurity", {}).get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
+assert "UILaunchScreen" in plist, "Missing UILaunchScreen"
+assert "UISupportedInterfaceOrientations" in plist, "Missing UISupportedInterfaceOrientations"
+print("Verified built Info.plist:", plist.get("CFBundleIdentifier"), plist.get("CFBundleShortVersionString"))
+PY
+
 # Free ad-hoc codesign (installable via TrollStore, AltStore, SideStore, Sideloadly, or Xcode free Apple ID).
 xattr -cr "$app_bundle"
 codesign --force --deep --timestamp=none --sign - "$app_bundle"
