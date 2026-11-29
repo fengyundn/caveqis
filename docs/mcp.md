@@ -1,8 +1,8 @@
 # CAVEQIS MCP
 
-CAVEQIS 1.2.0 exposes its local math engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
+CAVEQIS 1.5.0 exposes its local math engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
 
-## Windows and Linux
+## Windows, Linux, and macOS
 
 Add a **stdio** server in your MCP client. Use the full path to the installed engine as the command and pass `--mcp` as its only argument. The client starts the engine.
 
@@ -10,6 +10,7 @@ Add a **stdio** server in your MCP client. Use the full path to the installed en
 | --- | --- |
 | Windows | `<CAVEQIS installation folder>\resources\engine\caveqis-engine.exe` |
 | Linux | `/opt/CAVEQIS/resources/engine/caveqis-engine` |
+| macOS | `/Applications/CAVEQIS.app/Contents/Resources/engine/caveqis-engine` |
 
 An example for clients that accept JSON configuration:
 
@@ -26,11 +27,11 @@ An example for clients that accept JSON configuration:
 
 Use a doubled backslash in a Windows JSON path. From a source checkout, the equivalent is `python caveqis_mcp.py` after installing the Python dependencies.
 
-## Android
+## Android and iOS
 
 1. Open **Settings** in CAVEQIS and turn on **Enable local MCP**.
 2. Select **Copy MCP configuration**. Set your AI client's transport to **Streamable HTTP**, and paste the URL and the `Authorization` header from the configuration.
-3. Connect from a native client on the same device. Keep CAVEQIS active and visible. Leaving the foreground disables the listener, and the next session uses a new URL and token.
+3. Connect from a native client on the same device. On Android, an ongoing notification keeps local MCP active while you switch to another app (turn off the switch, tap Stop in the notification, or swipe CAVEQIS away to stop). On iOS, due to system background limits, local MCP runs while CAVEQIS is in the foreground or iPad Split View. Each session uses a new random port and bearer token.
 
 The server listens on `127.0.0.1` with a randomly assigned port. Treat the bearer token as a credential. A client that only accepts cloud-hosted MCP endpoints cannot reach this address.
 
