@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, nativeTheme, session } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdtempSync, writeFileSync } = require("node:fs");
@@ -96,10 +96,25 @@ function updateTrayMenu() {
   ]));
 }
 
+function isAllowedRepoUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  let parsed, decodedPath;
+  try {
+    parsed = new URL(rawUrl);
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch { return null; }
+  if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return null;
+  if (parsed.username || parsed.password || parsed.port) return null;
+  if (decodedPath.split("/").includes("..") || decodedPath.includes("\\")) return null;
+  if (decodedPath !== "/fengyundn/caveqis" && !decodedPath.startsWith("/fengyundn/caveqis/")) return null;
+  return parsed.toString();
+}
+
 function backgroundWindow() {
   if (!tray) {
     try {
-      tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 }));
+      const traySize = process.platform === "darwin" ? 18 : 32;
+      tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: traySize, height: traySize }));
       tray.setToolTip("CAVEQIS");
       tray.on("click", restoreWindow);
       updateTrayMenu();
@@ -108,7 +123,7 @@ function backgroundWindow() {
       tray = null;
     }
   }
-  if (process.platform === "win32" && tray) window.hide();
+  if ((process.platform === "win32" || process.platform === "darwin") && tray) window.hide();
   else window.minimize();
 }
 
@@ -118,17 +133,55 @@ async function openWindow() {
   await browserSession.setProxy({ mode: "direct" });
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.webRequest.onBeforeRequest((details, callback) => {
-    const url = new URL(details.url);
-    const local = url.origin === origin || url.protocol === "data:";
+    let local = false;
+    try {
+      const url = new URL(details.url);
+      local = url.origin === origin || url.protocol === "data:";
+    } catch { local = false; }
     callback({ cancel: !local });
   });
   browserSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = details.requestHeaders;
-    if (new URL(details.url).origin === origin) headers["X-CAVEQIS-Session"] = token;
+    try {
+      if (new URL(details.url).origin === origin) headers["X-CAVEQIS-Session"] = token;
+    } catch { /* Ignore malformed URLs. */ }
     callback({ requestHeaders: headers });
   });
 
-  Menu.setApplicationMenu(null);
+  if (process.platform === "darwin") {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: "CAVEQIS",
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          { role: "hide" },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      },
+      {
+        label: "Edit",
+        submenu: [
+          { role: "undo" },
+          { role: "redo" },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" },
+        ],
+      },
+      {
+        label: "Window",
+        submenu: [{ role: "minimize" }, { role: "close" }],
+      },
+    ]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
   window = new BrowserWindow({
     title: "CAVEQIS",
     width: 1340,
@@ -136,6 +189,7 @@ async function openWindow() {
     minWidth: 440,
     minHeight: 580,
     show: false,
+    titleBarStyle: process.platform === "darwin" ? "default" : undefined,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#121622" : "#f4f6fc",
     icon: iconPath,
     webPreferences: {
@@ -144,8 +198,13 @@ async function openWindow() {
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   window.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== origin) event.preventDefault();
+    try {
+      if (new URL(url).origin !== origin) event.preventDefault();
+    } catch {
+      event.preventDefault();
+    }
   });
   window.on("close", event => {
     if (closing || closeBehavior === "quit") {
@@ -199,6 +258,52 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", restoreWindow);
+  app.on("activate", restoreWindow);
+  ipcMain.handle("caveqis:open-external", async (event, rawUrl) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
+    const safeUrl = isAllowedRepoUrl(rawUrl);
+    if (!safeUrl) return false;
+    await shell.openExternal(safeUrl);
+    return true;
+  });
+  ipcMain.handle("caveqis:check-update", async (event) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+      return { ok: false };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await net.fetch("https://api.github.com/repos/fengyundn/caveqis/releases/latest", {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": `CAVEQIS/${app.getVersion()}`,
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) return { ok: false };
+      let finalHost = "";
+      try { finalHost = new URL(response.url).hostname; } catch { finalHost = ""; }
+      if (finalHost && finalHost !== "api.github.com") return { ok: false };
+      const text = await response.text();
+      if (text.length > 131072) return { ok: false };
+      const data = JSON.parse(text);
+      const tag = String(data?.tag_name || "").trim();
+      if (!tag) return { ok: false };
+      const htmlUrl = isAllowedRepoUrl(data?.html_url) || "https://github.com/fengyundn/caveqis/releases";
+      return {
+        ok: true,
+        currentVersion: app.getVersion(),
+        latestVersion: tag.replace(/^v/i, ""),
+        releaseName: String(data?.name || tag),
+        releaseUrl: htmlUrl,
+        publishedAt: String(data?.published_at || ""),
+      };
+    } catch {
+      return { ok: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
   ipcMain.handle("caveqis:window-options", (event, behavior, language) => {
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
     if (!["background", "quit"].includes(behavior) || !["en", "zh"].includes(language)) return;

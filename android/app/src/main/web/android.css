@@ -4,7 +4,7 @@
 
 .mobile-app .graph-editor > .graph-chart-card {
   margin-top: 14px;
-  box-shadow: none;
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
 
 .mobile-app .graph-stage {
@@ -16,11 +16,26 @@
 }
 
 .mobile-app #graph-parameters {
-  padding: 10px;
+  padding: 12px;
 }
 
 .mobile-app .graph-slider input[type="range"] {
-  min-height: 36px;
+  height: 10px;
+}
+
+.mobile-app .graph-slider input[type="range"]::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+}
+
+.mobile-app .sidebar {
+  border-radius: 0 26px 26px 0;
+}
+
+.mobile-app .topbar {
+  margin: 8px 10px 0;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
 }
 
 @media (max-width: 460px) {

@@ -97,6 +97,31 @@ function renderGraphKeyboard() {
     button.disabled = action==="enter" && graphRows.length>=16;
     return button;
   }));
+  const digitContainer = graphElement("graph-digit-keys");
+  if (digitContainer) {
+    digitContainer.replaceChildren(...["1","2","3","4","5","6","7","8","9","0","."].map(key=>{
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.graphKey = key;
+      button.textContent = key;
+      button.title = key;
+      button.setAttribute("aria-label",`${tr("插入")} ${key}`);
+      return button;
+    }));
+  }
+  const structureKeys = [[",",","],[";",";"],[".","."],["( )","()"],["[ ]","[]"],["{ }","{}"]];
+  const structureContainer = graphElement("graph-structure-keys");
+  if (structureContainer) {
+    structureContainer.replaceChildren(...structureKeys.map(([label,template])=>{
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.graphKey = template;
+      button.textContent = label;
+      button.title = template;
+      button.setAttribute("aria-label",`${tr("插入")} ${label}`);
+      return button;
+    }));
+  }
   renderGraphKeys();
 }
 
@@ -108,6 +133,7 @@ function renderGraphKeys() {
     button.dataset.graphKey = template;
     button.textContent = label==="x range" ? bilingual("x range","x 范围") : label;
     button.classList.toggle("graph-key-wide",label.length>5);
+    button.classList.toggle("accent-key",template.includes("(") && template!=="(" && template!=="()");
     button.title = template.replace("□","");
     return button;
   }));
@@ -270,6 +296,20 @@ function renderGraphIssues() {
   });
 }
 
+function graphSliderStep(range) {
+  if (range <= 20) return 0.05;
+  if (range <= 100) return 0.1;
+  if (range <= 500) return 0.5;
+  return Number((range / 200).toPrecision(1));
+}
+
+function roundSliderValue(value, step) {
+  if (!Number.isFinite(step) || step <= 0) return value;
+  const rounded = Math.round(value / step) * step;
+  const clean = Number(rounded.toFixed(6));
+  return Object.is(clean, -0) ? 0 : clean;
+}
+
 function renderGraphSliders() {
   const params = graphCompiled.parameters;
   const container = graphElement("graph-sliders");
@@ -279,10 +319,11 @@ function renderGraphSliders() {
   lastSliderKeys = keys;
   container.innerHTML = params.map(name=>{
     const value = graphSliderValues[name], range = Math.max(10,Math.ceil(Math.abs(value)));
+    const step = graphSliderStep(range);
     return `<div class="graph-slider" data-parameter="${name}">
       <label for="graph-slider-${name}">${name}</label>
-      <input type="range" id="graph-slider-${name}" min="${-range}" max="${range}" step="any" value="${value}">
-      <input type="number" value="${value}" min="-1000000" max="1000000" step="any" aria-label="${tr("参数值")} ${name}">
+      <input type="range" id="graph-slider-${name}" min="${-range}" max="${range}" step="${step}" value="${value}">
+      <input type="number" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${tr("参数值")} ${name}">
     </div>`;
   }).join("");
 }
@@ -675,15 +716,16 @@ graphElement("graph-restore").addEventListener("click",()=>{
 graphElement("graph-sliders").addEventListener("input",event=>{
   const row = event.target.closest("[data-parameter]");
   if (!row || event.target.value==="") return;
-  const value = Number(event.target.value);
-  if (!Number.isFinite(value) || Math.abs(value)>1e6) return;
+  const raw = Number(event.target.value);
+  if (!Number.isFinite(raw) || Math.abs(raw)>1e6) return;
   const name = row.dataset.parameter;
-  graphSliderValues[name] = value;
   const slider = row.querySelector('input[type="range"]');
+  const value = event.target===slider ? roundSliderValue(raw, Number(slider.step)) : raw;
+  graphSliderValues[name] = value;
   if (event.target===slider) row.querySelector('input[type="number"]').value = graphDisplayNumber(value);
   else if (value<Number(slider.min) || value>Number(slider.max)) {
     const range=Math.ceil(Math.abs(value));
-    slider.min=-range; slider.max=range;
+    slider.min=-range; slider.max=range; slider.step=graphSliderStep(range);
   }
   slider.value = value;
   graphLandmarkSelection = null;

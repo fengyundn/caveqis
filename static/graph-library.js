@@ -44,8 +44,9 @@ const graphExamples = [
 const graphFunctionKeys = names => names.split(" ").map(name=>[name,name+"()"]);
 const graphKeyGroups = {
   basic:{name:["Common symbols","常用符号"],keys:[
-    "x","y","t","θ","π","e",["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],
-    "+",["−","-"],["×","*"],["÷","/"],"=",".",",",["( )","()"],"(",")",["[ ]","[]"],["{ }","{}"],"!",
+    "+",["−","-"],["×","*"],["÷","/"],"=","(",")",["x²","^2"],
+    ["xʸ","^"],["√","sqrt()"],["|x|","abs()"],"π","e",["exp","exp()"],["ln","ln()"],["logₐ","log(□, a)"],
+    ["sin","sin()"],["cos","cos()"],["tan","tan()"],"x","y","t","θ","!",
   ]},
   variables:{name:["Letters & variables","字母与变量"],keys:[..."abcdefghijklmnopqrstuvwxyz","θ","π","_"]},
   trig:{name:["Trigonometry","三角与双曲函数"],keys:[

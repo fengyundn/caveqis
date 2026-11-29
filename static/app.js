@@ -1,5 +1,9 @@
 "use strict";
 
+const APP_VERSION = "1.5.0";
+const REPO_URL = "https://github.com/fengyundn/caveqis";
+const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
+const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -109,7 +113,15 @@ function migrateEntry(entry) {
     for (const key of ["equations","domain","substitutions"]) delete data[key];
   }
   data.category = destination;
-  return {...entry, category: destination, data};
+  return {...entry, category: destination, data, pinned: Boolean(entry.pinned)};
+}
+
+const MAX_HISTORY = 50;
+function trimHistory(entries) {
+  const pinned = entries.filter(item => item.pinned);
+  const regular = entries.filter(item => !item.pinned);
+  const keep = new Set([...pinned.slice(0, MAX_HISTORY), ...regular.slice(0, Math.max(0, MAX_HISTORY - pinned.length))]);
+  return entries.filter(item => keep.has(item)).slice(0, MAX_HISTORY);
 }
 
 const initialRoute = location.hash.slice(1);
@@ -120,7 +132,7 @@ const drafts = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [n
 let matrixEquationDraft = {equation:"", unknown:"", matrices:{}};
 let history = storage.get("shuyan-history-v1", []);
 if (!Array.isArray(history)) history = [];
-history = history.map(migrateEntry).filter(entry => entry && Object.hasOwn(tools, entry.category) && entry.data && Array.isArray(entry.result?.items)).slice(0,20);
+history = trimHistory(history.map(migrateEntry).filter(entry => entry && Object.hasOwn(tools, entry.category) && entry.data && Array.isArray(entry.result?.items)));
 let latestResult = null;
 let busy = false;
 let revision = 0;
@@ -154,23 +166,25 @@ function expression(d, label, example) {
   return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div><textarea id="expression" name="expression" class="expression-input" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : 3}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea></div>`;
 }
 function keypad(target, kind="math", compact=false) {
-  const common = [["x²","^2"],["xʸ","^"],["√","sqrt()"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["(","("],[")",")"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["π","pi"],["e","e"],["|x|","abs()"],["÷","/"],["×","*"],["+","+"],["−","-"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"],["ⁿ√","root(,3)"]];
-  const extra = [["asin","asin()"],["acos","acos()"],["atan","atan()"],["atan2","atan2(,1)"],["sinh","sinh()"],["cosh","cosh()"],["tanh","tanh()"],["sec","sec()"],["csc","csc()"],["cot","cot()"],["asinh","asinh()"],["acosh","acosh()"],["atanh","atanh()"],["n!","factorial()"],["log₁₀","log10()"],["gamma","gamma()"],["erf","erf()"],["floor","floor()"],["ceil","ceil()"],["conj","conjugate()"],["sign","sign()"],["re","re()"],["im","im()"]];
+  const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"]];
+  const extra = [["ⁿ√","root(,3)"],["[","["],["]","]"],["{","{"],["}","}"],["asin","asin()"],["acos","acos()"],["atan","atan()"],["atan2","atan2(,1)"],["sinh","sinh()"],["cosh","cosh()"],["tanh","tanh()"],["sec","sec()"],["csc","csc()"],["cot","cot()"],["asinh","asinh()"],["acosh","acosh()"],["atanh","atanh()"],["n!","factorial()"],["log₁₀","log10()"],["gamma","gamma()"],["erf","erf()"],["floor","floor()"],["ceil","ceil()"],["conj","conjugate()"],["sign","sign()"],["re","re()"],["im","im()"]];
   const names = ["x","y","z","a","b","c","u","v","w","α","β","θ"].map(letter=>[letter,letter]);
   if (category==="equations") extra.push(["at","at(,x,0)"],["f(x)","f()"],["y(x)","y()"]);
-  common.splice(8,0,["[","["],["]","]"],["{","{"],["}","}"]);
-  const structure = [[",",","],[";",";"],["=","="],["( )","()"],["[ ]","[]"],["{ }","{}"]];
+  const structure = [[",",","],[";",";"]];
   if (["matrixA","matrixB","bounds"].includes(target) || target.startsWith("matrix-equation-") || (["calculate","equations"].includes(category) && target==="expression")) structure.push(["换行","\n"]);
-  const buttons = (entries) => entries.map(([label,value])=>`<button type="button" data-insert="${escapeHTML(value)}" data-target="${target}" aria-label="${tr("插入")} ${escapeHTML(tr(label))}" title="${escapeHTML(value)}" class="${value.includes("(") ? "accent-key" : ""}">${escapeHTML(tr(label))}</button>`).join("");
+  structure.push(["( )","()"],["[ ]","[]"],["{ }","{}"]);
+  const buttons = (entries) => entries.map(([label,value])=>`<button type="button" data-insert="${escapeHTML(value)}" data-target="${target}" aria-label="${tr("插入")} ${escapeHTML(tr(label))}" title="${escapeHTML(value)}" class="${value.includes("(") && value !== "(" && value !== "()" ? "accent-key" : ""}">${escapeHTML(tr(label))}</button>`).join("");
   const digits = ["1","2","3","4","5","6","7","8","9","0","−"].map(v=>[v,v==="−" ? "-" : v]);
+  const compactDigits = ["1","2","3","4","5","6","7","8","9","0","."].map(v=>[v,v]);
   let visible = kind === "integer" ? digits : kind === "symbol" || kind === "variables" ? names : common;
   let more = kind === "math" ? extra : [];
-  if (compact && kind === "math") { visible = common.slice(0,6); more = [...common.slice(6),...extra]; }
+  if (compact && kind === "math") { visible = common.slice(0,7); more = [...common.slice(7),...extra]; }
   const fieldLabel = document.querySelector(`label[for="${target}"]`).textContent.trim();
   const backspace = `<button type="button" data-edit="backspace" data-target="${target}" aria-label="${tr("退格")}">⌫</button>`;
   const options = kind === "math" ? `<details class="more-math"><summary>${tr("更多函数与符号")}</summary><div class="keypad">${buttons(more)}</div></details>` : "";
   const hasOperators = target === "expression" || category === "determinant" && ["matrixA","matrixB"].includes(target);
-  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${hasOperators ? operatorButtons(target) : ""}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div>`;
+  const mobileDigits = kind === "math" ? `<div class="mobile-digit-strip" role="group" aria-label="${tr("数字键盘")}">${buttons(compactDigits)}</div>` : "";
+  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div>`;
 }
 function operatorTemplates() {
   const d=drafts[category];
@@ -511,7 +525,35 @@ function summarize(data) {
 }
 function renderHistory() {
   $("#history-count").textContent = history.length;
-  $("#history-list").innerHTML = history.length ? history.slice(0,5).map((entry,index)=>`<button type="button" class="history-entry" data-history="${index}" title="${tr("恢复这次输入与结果")}"><span class="history-meta"><span>${tr(tools[entry.category].name)}</span><span>${new Date(entry.time).toLocaleTimeString(language === "zh" ? "zh-CN" : "en",{hour:"2-digit",minute:"2-digit"})}</span></span><span class="history-expression">${escapeHTML(summarize({...entry.data,category:entry.category}))}</span></button>`).join("") : `<div class="history-empty">${tr("完成第一次计算后，在这里找回记录")}</div>`;
+  const searchWrap = $("#history-search-wrap");
+  const searchInput = $("#history-search");
+  if (searchWrap) searchWrap.hidden = !history.length;
+  const query = (searchInput?.value || "").trim().toLowerCase();
+  const ordered = history
+    .map((entry, index) => ({entry, index}))
+    .sort((a, b) => Number(Boolean(b.entry.pinned)) - Number(Boolean(a.entry.pinned)) || a.index - b.index)
+    .filter(({entry}) => {
+      if (!query) return true;
+      const summary = summarize({...entry.data, category: entry.category}).toLowerCase();
+      const catZh = (tools[entry.category]?.name || "").toLowerCase();
+      const catEn = tr(tools[entry.category]?.name || "").toLowerCase();
+      const resultPreview = String(entry.result?.items?.[0]?.text || "").toLowerCase();
+      return summary.includes(query) || catZh.includes(query) || catEn.includes(query) || resultPreview.includes(query);
+    });
+  if (!history.length) {
+    $("#history-list").innerHTML = `<div class="history-empty">${tr("完成第一次计算后，在这里找回记录")}</div>`;
+    return;
+  }
+  if (!ordered.length) {
+    $("#history-list").innerHTML = `<div class="history-empty">${tr("未找到匹配的历史记录")}</div>`;
+    return;
+  }
+  $("#history-list").innerHTML = ordered.map(({entry, index}) => {
+    const pinned = Boolean(entry.pinned);
+    const pinLabel = tr(pinned ? "取消置顶" : "置顶");
+    const deleteLabel = tr("删除");
+    return `<div class="history-item${pinned ? " is-pinned" : ""}"><button type="button" class="history-entry" data-history="${index}" title="${tr("恢复这次输入与结果")}"><span class="history-meta"><span>${tr(tools[entry.category].name)}</span><span>${new Date(entry.time).toLocaleTimeString(language === "zh" ? "zh-CN" : "en",{hour:"2-digit",minute:"2-digit"})}</span></span><span class="history-expression">${escapeHTML(summarize({...entry.data,category:entry.category}))}</span></button><div class="history-item-actions"><button type="button" class="history-action-btn${pinned ? " active" : ""}" data-history-pin="${index}" aria-pressed="${pinned}" aria-label="${pinLabel}" title="${pinLabel}">${pinned ? "★" : "☆"}</button><button type="button" class="history-action-btn danger" data-history-delete="${index}" aria-label="${deleteLabel}" title="${deleteLabel}">✕</button></div></div>`;
+  }).join("");
 }
 function renderLoading() {
   $("#result-content").innerHTML = `<div class="loading-result"><div class="loader"></div>${tr("正在计算")}</div>`;
@@ -546,8 +588,8 @@ async function calculate(event) {
     try { result = await response.json(); } catch { throw new Error("计算服务响应异常，请确认服务已启动。"); }
     if (requestRevision === revision) renderResult(result);
     if (result.ok) {
-      history.unshift({category:data.category,data,result,time:Date.now()});
-      history = history.slice(0,20);
+      history.unshift({category:data.category,data,result,time:Date.now(),pinned:false});
+      history = trimHistory(history);
       storage.set("shuyan-history-v1",history);
       renderHistory();
     }
@@ -656,9 +698,31 @@ document.addEventListener("click",event=>{
   if (event.target.closest("#swap-matrices")) {
     const a=$("#matrixA"),b=$("#matrixB"),previous=a.value; a.value=b.value; b.value=previous; updateMatrixSizes();
   }
+  const pinButton = event.target.closest("[data-history-pin]");
+  if (pinButton) {
+    const idx = Number(pinButton.dataset.historyPin);
+    if (history[idx]) {
+      history[idx].pinned = !history[idx].pinned;
+      storage.set("shuyan-history-v1", history);
+      renderHistory();
+    }
+    return;
+  }
+  const deleteHistoryButton = event.target.closest("[data-history-delete]");
+  if (deleteHistoryButton) {
+    const idx = Number(deleteHistoryButton.dataset.historyDelete);
+    if (idx >= 0 && idx < history.length) {
+      history.splice(idx, 1);
+      storage.set("shuyan-history-v1", history);
+      renderHistory();
+      toast("已删除该条记录");
+    }
+    return;
+  }
   const historyButton = event.target.closest("[data-history]");
   if (historyButton) {
     const entry = history[Number(historyButton.dataset.history)];
+    if (!entry) return;
     collect();
     const {matrixEquation, ...values} = entry.data;
     if (matrixEquation) matrixEquationDraft = readMatrixEquation(matrixEquation) || {equation:"", unknown:"", matrices:{}};
@@ -671,6 +735,7 @@ document.addEventListener("click",event=>{
     renderResult(entry.result); toast("已恢复输入与计算结果");
   }
 });
+$("#history-search")?.addEventListener("input", renderHistory);
 $("#reset-form").addEventListener("click",()=>{
   const matrixMode = category === "equations" && drafts[category].operation === "equation_matrix";
   drafts[category] = {...tools[category].defaults};
@@ -680,7 +745,7 @@ $("#reset-form").addEventListener("click",()=>{
   }
   revision++; renderFields(); renderSupport(); resetResult();
 });
-$("#clear-history").addEventListener("click",()=>{history=[];storage.set("shuyan-history-v1",[]);renderHistory();toast("历史记录已清空");});
+$("#clear-history").addEventListener("click",()=>{history=[];storage.set("shuyan-history-v1",[]);if($("#history-search"))$("#history-search").value="";renderHistory();toast("历史记录已清空");});
 $("#copy-result").addEventListener("click",async()=>{
   if (!latestResult?.ok) return;
   const text=latestResult.items.map(item=>`${resultText(item.label)}: ${item.text}${item.approx ? "\n"+tr("近似值")+": "+item.approx : ""}`).join("\n\n") + (latestResult.notes?.length ? "\n\n"+latestResult.notes.map(note=>resultText(note,"note")).join("\n") : "");
@@ -709,12 +774,290 @@ $("#help-category").addEventListener("change", event => {
 });
 $("#close-help").addEventListener("click",()=>$("#help-dialog").close());
 $("#help-dialog").addEventListener("click",event=>{if(event.target===$("#help-dialog")){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close();}});
+
+function isAllowedRepoUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const decodedPath = decodeURIComponent(parsed.pathname);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    if (decodedPath.split("/").includes("..") || decodedPath.includes("\\")) return false;
+    return decodedPath === "/fengyundn/caveqis" || decodedPath.startsWith("/fengyundn/caveqis/");
+  } catch {
+    return false;
+  }
+}
+
+function openExternalUrl(url) {
+  if (!isAllowedRepoUrl(url)) return;
+  if (window.CaveqisDesktop?.openExternal) {
+    window.CaveqisDesktop.openExternal(url).catch(()=>{});
+    return;
+  }
+  if (window.CaveqisPlatform?.openExternal) {
+    window.CaveqisPlatform.openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function compareSemver(a, b) {
+  const parse = version => String(version || "").replace(/^v/i, "").split(".").map(part => Number.parseInt(part, 10) || 0);
+  const left = parse(a), right = parse(b);
+  const length = Math.max(left.length, right.length, 3);
+  for (let i = 0; i < length; i++) {
+    const diff = (left[i] || 0) - (right[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+const updateDialog = $("#update-dialog");
+const aboutDialog = $("#about-dialog");
+let latestReleaseUrl = RELEASES_URL;
+let updateCheckBusy = false;
+
+function renderPrivacyPolicy() {
+  const container = $("#privacy-policy-content");
+  if (!container) return;
+  const sections = [
+    [
+      bilingual("Offline-First Local Processing", "本地离线计算"),
+      bilingual(
+        "All mathematical calculations, equation solving, graphing, unit conversions, and date calculations are executed locally on your device. CAVEQIS does not collect, track, or upload your expressions or personal information.",
+        "所有数学运算、方程求解、交互绘图、单位换算与日期计算均在您的设备本地完成。CAVEQIS 不会收集、追踪或向第三方上传您的计算表达式或任何个人数据。"
+      ),
+    ],
+    [
+      bilingual("Local Storage Only", "仅限本地存储"),
+      bilingual(
+        "Preferences (theme, language, decimal precision), recent calculation history, and saved graphs are stored solely on your device and can be cleared at any time.",
+        "外观主题、语言偏好、小数位数、最近计算记录及已保存图表仅存储在您设备的本地存储空间内，您可随时自行清除。"
+      ),
+    ],
+    [
+      bilingual("Manual Network Requests", "仅在手动触发时联网"),
+      bilingual(
+        "CAVEQIS makes no automatic background network requests. Network access occurs only when you manually tap Check for updates, Source code, or Feedback to reach GitHub.",
+        "本软件不会在后台静默发起任何网络请求；仅当您主动点击“检查更新”、“源代码”或“反馈”时，才会访问 GitHub 发布接口或打开浏览器前往对应 GitHub 页面。"
+      ),
+    ],
+    [
+      bilingual("Local MCP Isolation", "本机 MCP 接口安全隔离"),
+      bilingual(
+        "When enabled, the local MCP interface communicates strictly over local STDIO or loopback (127.0.0.1) and never exposes your data to external networks.",
+        "启用本机 MCP 接口时，通信仅限于本机 STDIO 或回环地址（127.0.0.1），不会向外网暴露任何数据。"
+      ),
+    ],
+    [
+      bilingual("Free Use & No-Fee Notice", "免费使用声明"),
+      bilingual(
+        "This software is provided free of charge and may be used for personal, educational, research, or commercial purposes; however, no organization or individual may charge fees for, sell, or distribute this software or any derivative work for payment in any form.",
+        "本软件免费提供，允许用于个人学习、教学、科研及商业用途，但严禁任何组织或个人以任何形式对本软件及其衍生版本进行收费、售卖或付费分发。"
+      ),
+    ],
+  ];
+  container.innerHTML = sections.map(([heading, body]) =>
+    `<div class="privacy-item"><h4>${escapeHTML(heading)}</h4><p>${escapeHTML(body)}</p></div>`
+  ).join("");
+}
+
+function renderIosGuide() {
+  const container = $("#ios-guide-content");
+  if (!container) return;
+  const sections = [
+    {
+      heading: bilingual("Why 7-Day Signing Refresh Is Needed", "一、为什么 iOS 版需要每 7 天续签"),
+      body: bilingual(
+        "CAVEQIS for iOS (.ipa) is distributed free outside the App Store. Apple requires apps sideloaded with a free personal Apple ID to be re-signed every 7 days, and an app cannot refresh itself. Refreshing only renews the signature and will not erase your local history or saved graphs.",
+        "CAVEQIS 的 iOS 版（.ipa）免费分发、未上架 App Store。苹果规定使用免费个人 Apple ID 侧载的应用每 7 天需续签一次，且软件本身无法给自己续签。续签仅更新签名有效期，不会丢失本地计算历史和已保存图表。"
+      ),
+    },
+    {
+      heading: bilingual("Recommended: SideStore Setup (Computer Needed Only Once)", "二、推荐方案：使用 SideStore 手机端续签（仅首次需电脑）"),
+      steps: [
+        bilingual(
+          "On a computer, install AltServer (Windows users should install the Apple website versions of iTunes and iCloud, not the Microsoft Store versions).",
+          "在电脑上下载安装 AltServer（Windows 需安装苹果官网版 iTunes 和 iCloud，不要用微软商店版）。"
+        ),
+        bilingual(
+          "Connect your iPhone/iPad via USB, use AltServer to install SideStore, and generate/import the pairing file by following the SideStore guide.",
+          "用数据线连接 iPhone/iPad，通过 AltServer 将 SideStore 安装到手机，并按 SideStore 官网引导生成并导入配对文件（pairing file）。"
+        ),
+        bilingual(
+          "On your device, go to Settings → General → VPN & Device Management to trust your Apple ID certificate, and enable Settings → Privacy & Security → Developer Mode if prompted.",
+          "在手机进入「设置 → 通用 → VPN 与设备管理」信任你的 Apple ID 证书；若提示开启开发者模式，请在「设置 → 隐私与安全性 → 开发者模式」中打开。"
+        ),
+        bilingual(
+          "Install StosVPN (or WireGuard with the SideStore config) from the App Store and turn on the local loopback VPN (it stays strictly on-device for signing).",
+          "从 App Store 安装 StosVPN（或 WireGuard 并导入 SideStore 配置），开启本地回环 VPN（仅用于本机签名校验，不会转发外网流量）。"
+        ),
+        bilingual(
+          "Download CAVEQIS-1.5.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
+          "下载 CAVEQIS-1.5.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
+        ),
+      ],
+    },
+    {
+      heading: bilingual("Set Up Automatic Daily Refresh with iOS Shortcuts", "三、配置 iPhone 快捷指令实现全自动续签"),
+      steps: [
+        bilingual(
+          "Open Apple's built-in Shortcuts app → Automation → tap + → choose Charger (When Is Connected) and select Run Immediately.",
+          "打开 iPhone 自带的「快捷指令」App → 底部「自动化」→ 点右上角「+」→ 选择「充电器」（“已连接”时），并勾选「立即运行」。"
+        ),
+        bilingual(
+          "Add an action to connect your local loopback VPN (StosVPN / WireGuard), then add the SideStore action “Refresh All Apps”.",
+          "在执行操作中先添加打开本地回环 VPN（StosVPN / WireGuard），再添加 SideStore 的「Refresh All Apps（刷新所有应用）」操作。"
+        ),
+        bilingual(
+          "From then on, whenever your iPhone charges on Wi-Fi, SideStore automatically renews CAVEQIS in the background before the 7-day limit expires.",
+          "设置完成后，每天插电连 Wi-Fi 时手机会自动在后台续签 CAVEQIS，无需手动操作、基本不会过期。"
+        ),
+      ],
+    },
+    {
+      heading: bilingual("Other Installation Options", "四、其他备选方式"),
+      steps: [
+        bilingual(
+          "AltStore / Sideloadly: Keep AltServer or Sideloadly running on your Windows/Mac computer; apps refresh automatically over Wi-Fi whenever both devices share the same network.",
+          "AltStore / Sideloadly：在常用电脑上保持 AltServer 或 Sideloadly 运行，电脑和手机处于同一 Wi-Fi 下即可自动后台续签。"
+        ),
+        bilingual(
+          "TrollStore (Permanent, No 7-Day Limit): Only supported on iOS 15.0–16.6.1, 16.7 RC, and 17.0. Devices on iOS 17.0.1 or newer should use SideStore above.",
+          "TrollStore（巨魔商店，永久免签）：仅支持 iOS 15.0–16.6.1、16.7 RC 和 17.0；iOS 17.0.1 及以上系统请直接使用上面的 SideStore 方案。"
+        ),
+      ],
+    },
+  ];
+  container.innerHTML = sections.map(section => {
+    const body = section.body ? `<p>${escapeHTML(section.body)}</p>` : "";
+    const list = section.steps
+      ? `<ol class="ios-guide-steps">${section.steps.map(step => `<li>${escapeHTML(step)}</li>`).join("")}</ol>`
+      : "";
+    return `<div class="privacy-item"><h4>${escapeHTML(section.heading)}</h4>${body}${list}</div>`;
+  }).join("");
+}
+
+function setUpdateStatus(text, detail = "", releaseUrl = "") {
+  $("#update-status-text").textContent = text;
+  $("#update-status-detail").textContent = detail;
+  const openButton = $("#update-open-release");
+  if (releaseUrl) {
+    latestReleaseUrl = releaseUrl;
+    openButton.hidden = false;
+  } else {
+    latestReleaseUrl = RELEASES_URL;
+    openButton.hidden = true;
+  }
+}
+
+async function performManualUpdateCheck() {
+  if (updateCheckBusy) return;
+  updateCheckBusy = true;
+  const checkButton = $("#update-check-now");
+  checkButton.disabled = true;
+  setUpdateStatus(tr("正在检查更新…"));
+  try {
+    let payload;
+    if (window.CaveqisDesktop?.checkUpdate) {
+      payload = await window.CaveqisDesktop.checkUpdate();
+    } else if (window.CaveqisPlatform?.checkUpdate) {
+      payload = await window.CaveqisPlatform.checkUpdate();
+    } else {
+      const response = await fetch("api/check-update");
+      payload = await response.json();
+    }
+    if (!payload?.ok || !payload.latestVersion) throw new Error("unavailable");
+    const latest = String(payload.latestVersion).replace(/^v/i, "");
+    const releaseUrl = isAllowedRepoUrl(payload.releaseUrl)
+      ? payload.releaseUrl : RELEASES_URL;
+    if (compareSemver(latest, APP_VERSION) > 0) {
+      setUpdateStatus(
+        `${tr("发现新版本")} v${latest}`,
+        payload.releaseName ? `${payload.releaseName} (${APP_VERSION} → ${latest})` : `v${APP_VERSION} → v${latest}`,
+        releaseUrl
+      );
+    } else {
+      setUpdateStatus(
+        tr("当前已是最新版本。"),
+        bilingual(`Installed: v${APP_VERSION} · Latest on GitHub: v${latest}`, `当前版本：v${APP_VERSION} · GitHub 最新版本：v${latest}`),
+        releaseUrl
+      );
+    }
+  } catch {
+    setUpdateStatus(tr("检查更新失败，请稍后重试或前往发布页查看。"), "", RELEASES_URL);
+  } finally {
+    updateCheckBusy = false;
+    checkButton.disabled = false;
+  }
+}
+
+for (const modal of [updateDialog, aboutDialog]) {
+  modal?.addEventListener("click", event => {
+    if (event.target === modal) {
+      const r = modal.getBoundingClientRect();
+      if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) modal.close();
+    }
+  });
+}
+
+$("#check-update-sidebar")?.addEventListener("click", () => {
+  closeNavigation();
+  $("#update-current-version").textContent = "v" + APP_VERSION;
+  setUpdateStatus(tr("点击下方按钮手动检查 GitHub 最新版本。"));
+  updateDialog.showModal();
+});
+$("#close-update")?.addEventListener("click", () => updateDialog.close());
+$("#update-check-now")?.addEventListener("click", performManualUpdateCheck);
+$("#update-open-release")?.addEventListener("click", () => openExternalUrl(latestReleaseUrl));
+
+$("#about-sidebar")?.addEventListener("click", () => {
+  closeNavigation();
+  renderPrivacyPolicy();
+  renderIosGuide();
+  aboutDialog.showModal();
+});
+$("#close-about")?.addEventListener("click", () => aboutDialog.close());
+$("#about-source")?.addEventListener("click", () => openExternalUrl(REPO_URL));
+$("#about-feedback")?.addEventListener("click", () => openExternalUrl(ISSUES_URL));
+$("#about-privacy")?.addEventListener("click", () => {
+  const panel = $("#privacy-policy-panel");
+  const nextHidden = !panel.hidden;
+  panel.hidden = nextHidden;
+  $("#about-privacy").setAttribute("aria-expanded", String(!nextHidden));
+  if (!nextHidden) {
+    renderPrivacyPolicy();
+    const iosPanel = $("#ios-guide-panel");
+    if (iosPanel) {
+      iosPanel.hidden = true;
+      $("#about-ios-guide")?.setAttribute("aria-expanded", "false");
+    }
+  }
+});
+$("#about-ios-guide")?.addEventListener("click", () => {
+  const panel = $("#ios-guide-panel");
+  const nextHidden = !panel.hidden;
+  panel.hidden = nextHidden;
+  $("#about-ios-guide").setAttribute("aria-expanded", String(!nextHidden));
+  if (!nextHidden) {
+    renderIosGuide();
+    const privacyPanel = $("#privacy-policy-panel");
+    if (privacyPanel) {
+      privacyPanel.hidden = true;
+      $("#about-privacy")?.setAttribute("aria-expanded", "false");
+    }
+  }
+});
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const theme = $("#theme-select").value;
   const dark = theme === "dark" || theme === "system" &&
     (window.CaveqisPlatform?.isSystemDark?.() ?? systemTheme.matches);
   document.body.classList.toggle("dark",dark);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.setAttribute("content", dark ? "#121622" : "#e7eeff");
+  window.CaveqisPlatform?.setTheme?.(dark);
   if (utilityPage==="graph") { updateGraphSwatches(); scheduleGraphDraw(); }
 }
 $("#theme-select").addEventListener("change", event => {
@@ -724,18 +1067,53 @@ $("#theme-select").addEventListener("change", event => {
 $("#startup-animation").addEventListener("change", event => {
   storage.set("caveqis-startup-animation",event.target.checked);
 });
+const reduceTransparencyToggle = $("#reduce-transparency");
+function applyTransparencyPreference(enabled) {
+  document.body.classList.toggle("reduce-transparency", Boolean(enabled));
+  if (reduceTransparencyToggle) reduceTransparencyToggle.checked = Boolean(enabled);
+}
+reduceTransparencyToggle?.addEventListener("change", event => {
+  storage.set("caveqis-reduce-transparency", event.target.checked);
+  applyTransparencyPreference(event.target.checked);
+});
 const closeBehaviorSelect = $("#close-behavior");
 function syncDesktopWindowOptions() {
   window.CaveqisDesktop?.setWindowOptions(closeBehaviorSelect.value,language).catch(()=>{});
 }
-if (window.CaveqisDesktop || window.CaveqisPlatform?.handleBack) {
-  $("#close-behavior-row").hidden = false;
-  closeBehaviorSelect.value = storage.get("caveqis-close-behavior","background") === "quit" ? "quit" : "background";
-  closeBehaviorSelect.addEventListener("change",()=>{
-    storage.set("caveqis-close-behavior",closeBehaviorSelect.value);
-    syncDesktopWindowOptions();
-  });
+function renderPlatformHints() {
+  const isIOS = document.documentElement.classList.contains("ios-app");
+  const isMobile = document.documentElement.classList.contains("mobile-app");
+  const iosGuideButton = $("#about-ios-guide");
+  if (iosGuideButton) iosGuideButton.hidden = !isIOS;
+  const iosGuidePanel = $("#ios-guide-panel");
+  if (iosGuidePanel && !isIOS) iosGuidePanel.hidden = true;
+  const closeHint = $("#close-behavior-hint");
+  if (closeHint) {
+    if (isIOS) {
+      closeHint.textContent = tr("此选项在桌面端和 Android 生效；iOS 由系统手势管理退回后台或退出。");
+      closeHint.hidden = false;
+    } else if (!window.CaveqisDesktop && !window.CaveqisPlatform) {
+      closeHint.textContent = tr("此选项在桌面端和 Android 客户端中生效，网页端由浏览器标签页控制。");
+      closeHint.hidden = false;
+    } else {
+      closeHint.hidden = true;
+    }
+  }
+  const mcpHint = $("#mcp-hint");
+  if (mcpHint) {
+    if (isIOS) {
+      mcpHint.textContent = tr("仅供本机应用连接。受 iOS 后台限制，仅在前台或 iPad 分屏时保持运行。");
+    } else if (isMobile) {
+      mcpHint.textContent = tr("仅供本机应用连接；开启后可在切换应用时通过通知栏保活运行，关闭开关或划掉应用即停止。");
+    }
+  }
 }
+$("#close-behavior-row").hidden = false;
+closeBehaviorSelect.value = storage.get("caveqis-close-behavior","background") === "quit" ? "quit" : "background";
+closeBehaviorSelect.addEventListener("change",()=>{
+  storage.set("caveqis-close-behavior",closeBehaviorSelect.value);
+  syncDesktopWindowOptions();
+});
 if (window.CaveqisPlatform?.configureMcp) {
   $("#mcp-mobile-settings").hidden = false;
   const toggle = $("#mcp-enable");
@@ -771,7 +1149,9 @@ $("#language-select").addEventListener("change", event => {
   storage.set("shuyan-language",language);
   syncDesktopWindowOptions();
   localizeShell();
-  renderHeading(); renderHistory(); renderGuide(); renderServiceState();
+  renderPlatformHints();
+  renderHeading(); renderHistory(); renderGuide(); renderPrivacyPolicy(); renderIosGuide(); renderServiceState();
+  if (!updateDialog?.open) setUpdateStatus(tr("点击下方按钮手动检查 GitHub 最新版本。"));
   $("#toast").hidden = true;
   if (utilityPage) {
     renderUtilityView(utilityPage);
@@ -789,15 +1169,32 @@ window.addEventListener("hashchange",()=>{
 const savedTheme = storage.get("shuyan-theme","system");
 $("#theme-select").value = ["system","light","dark"].includes(savedTheme) ? savedTheme : "system";
 $("#startup-animation").checked = storage.get("caveqis-startup-animation",true) !== false;
+const savedTransparency = storage.get("caveqis-reduce-transparency", null);
+const initialReduceTransparency = savedTransparency === null
+  ? Boolean(window.matchMedia?.("(prefers-reduced-transparency: reduce)").matches)
+  : Boolean(savedTransparency);
+applyTransparencyPreference(initialReduceTransparency);
 applyTheme();
 language = storage.get("shuyan-language","en") === "zh" ? "zh" : "en";
 syncDesktopWindowOptions();
 localizeShell();
+renderPlatformHints();
 mathInput.installKeyPreviews(document);
 if (/\bLinux\b.*\bElectron\//.test(navigator.userAgent)) {
   document.documentElement.classList.add("linux-app");
-  $(".graph-chart-card").append($("#graph-parameters"));
+} else if (/\bMacintosh\b.*\bElectron\//.test(navigator.userAgent)) {
+  document.documentElement.classList.add("mac-app");
+} else if (/\bWindows\b.*\bElectron\//.test(navigator.userAgent)) {
+  document.documentElement.classList.add("win-app");
 }
+if (!document.documentElement.classList.contains("mobile-app")) {
+  $(".graph-chart-card")?.append($("#graph-parameters"));
+} else {
+  const graphKeyboard = $("#graph-keyboard");
+  if (graphKeyboard) graphKeyboard.open = false;
+}
+renderPrivacyPolicy();
+renderIosGuide();
 navigate(Object.hasOwn(utilityViews,initialRoute) ? initialRoute : category,false);
 renderHistory();
 renderGuide();

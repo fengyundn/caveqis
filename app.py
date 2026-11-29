@@ -13,6 +13,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from calculation import compute_result
 
 ROOT = Path(__file__).resolve().parent
+DEV_PREVIEW = os.environ.get("CAVEQIS_DEV_PREVIEW") == "1"
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 24 * 1024
 if os.environ.get("MATH_TRUST_PROXY") == "1":
@@ -61,12 +62,161 @@ def headers(response):
 
 @app.get("/")
 def home():
+    if DEV_PREVIEW and request.args.get("platform") == "android":
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        needle = '  <script defer src="static/app.js"></script>'
+        inject = (
+            '  <link rel="stylesheet" href="preview/android.css">\n'
+            '  <script defer src="preview/android-bridge.js"></script>\n'
+            + needle
+        )
+        return app.response_class(html.replace(needle, inject, 1), mimetype="text/html")
     return send_from_directory(ROOT / "static", "index.html")
+
+
+@app.get("/preview/android.css")
+def preview_android_css():
+    if not DEV_PREVIEW:
+        return not_found(None)
+    return send_from_directory(ROOT / "android" / "app" / "src" / "main" / "web", "android.css")
+
+
+@app.get("/preview/android-bridge.js")
+def preview_android_bridge():
+    if not DEV_PREVIEW:
+        return not_found(None)
+    script = """(() => {
+  document.documentElement.classList.add("mobile-app");
+  const chart = document.querySelector(".graph-chart-card");
+  const parameters = document.getElementById("graph-parameters");
+  if (chart && parameters) parameters.before(chart);
+  window.CaveqisPlatform = {
+    request() { return null; },
+    isSystemDark() { return window.matchMedia("(prefers-color-scheme: dark)").matches; },
+    setTheme() {},
+    configureMcp(enabled) {
+      if (!enabled) return Promise.resolve({ enabled: false });
+      return Promise.resolve({
+        enabled: true,
+        url: "http://127.0.0.1:48765/mcp",
+        headers: { Authorization: "Bearer preview-local-token" },
+      });
+    },
+    copyText(text) { navigator.clipboard?.writeText(text).catch(() => {}); },
+    openExternal(url) { window.open(url, "_blank", "noopener,noreferrer"); },
+    handleBack() { return document.getElementById("close-behavior")?.value === "quit" ? "quit" : "background"; },
+  };
+})();"""
+    return app.response_class(script, mimetype="application/javascript")
+
+
+@app.get("/preview/android")
+def preview_android_shell():
+    if not DEV_PREVIEW:
+        return not_found(None)
+    page = """<!doctype html>
+<html lang="zh-CN" translate="no" class="notranslate">
+<head>
+  <meta charset="UTF-8">
+  <meta name="google" content="notranslate">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAVEQIS 1.5.0 · Android 实时预览</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+      background:radial-gradient(46rem 34rem at 15% 10%,rgba(124,134,255,.32),transparent 60%),
+      radial-gradient(40rem 32rem at 85% 85%,rgba(82,224,206,.28),transparent 60%),#101524;color:#eef1ff}
+    .stage{display:grid;justify-items:center;gap:14px}
+    .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+    .pill{padding:7px 14px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);
+      color:#fff;text-decoration:none;font-size:13px;backdrop-filter:blur(16px)}
+    .pill:hover{background:rgba(108,102,242,.45)}
+    .phone{width:396px;height:min(844px,88vh);padding:12px;border-radius:46px;
+      background:linear-gradient(155deg,#2a314c,#15192a);
+      box-shadow:0 32px 90px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.3);position:relative}
+    .notch{position:absolute;top:18px;left:50%;transform:translateX(-50%);width:108px;height:24px;border-radius:999px;
+      background:#0b0e18;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+    iframe{width:100%;height:100%;border:0;border-radius:36px;background:#e8efff;display:block}
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="toolbar">
+      <span><strong>CAVEQIS 1.5.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <a class="pill" href="/">切换到桌面版视图</a>
+      <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+滑块</a>
+      <a class="pill" href="/?platform=android#settings" target="android-frame">直接看设置</a>
+    </div>
+    <div class="phone">
+      <div class="notch" aria-hidden="true"></div>
+      <iframe name="android-frame" src="/?platform=android#calculate" title="CAVEQIS Android Preview"></iframe>
+    </div>
+  </div>
+</body>
+</html>"""
+    return app.response_class(page, mimetype="text/html")
 
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT)
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.5.0")
+
+
+def _is_allowed_repo_url(raw: str) -> bool:
+    from urllib.parse import unquote, urlsplit
+
+    if not isinstance(raw, str) or not raw:
+        return False
+    parsed = urlsplit(raw)
+    if parsed.scheme != "https" or parsed.hostname != "github.com":
+        return False
+    if parsed.username or parsed.password or parsed.port is not None:
+        return False
+    decoded_path = unquote(parsed.path)
+    if ".." in decoded_path.split("/") or "\\" in decoded_path:
+        return False
+    return decoded_path == "/fengyundn/caveqis" or decoded_path.startswith("/fengyundn/caveqis/")
+
+
+@app.get("/api/check-update")
+def check_update():
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            parsed = urlsplit(newurl)
+            if parsed.scheme != "https" or parsed.hostname != "api.github.com":
+                raise ValueError("Blocked redirect outside api.github.com")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_StrictGithubRedirect())
+    req = urllib.request.Request(
+        "https://api.github.com/repos/fengyundn/caveqis/releases/latest",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "CAVEQIS/1.5.0",
+        },
+    )
+    try:
+        with opener.open(req, timeout=8) as resp:
+            payload = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+        tag = str(payload.get("tag_name") or "").strip()
+        if not tag:
+            return jsonify(ok=False, error="No release found"), 502
+        html_url = str(payload.get("html_url") or "")
+        if not _is_allowed_repo_url(html_url):
+            html_url = "https://github.com/fengyundn/caveqis/releases"
+        return jsonify(
+            ok=True,
+            currentVersion="1.5.0",
+            latestVersion=tag.lstrip("vV"),
+            releaseName=str(payload.get("name") or tag),
+            releaseUrl=html_url,
+            publishedAt=str(payload.get("published_at") or ""),
+        )
+    except Exception:
+        return jsonify(ok=False, error="Update check failed"), 502
 
 
 @app.post("/api/calculate")

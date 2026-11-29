@@ -1,0 +1,183 @@
+name: Release CAVEQIS (5 Platforms)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release for v1.5.0'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests
+      - run: |
+          npm ci --ignore-scripts
+          npm test
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14', architecture: x64 }
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $py = (Get-Command python).Source
+          & .\desktop\build-windows.ps1 -PythonExe $py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: desktop/dist/CAVEQIS-Setup-*-win-x64.exe
+
+  linux:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - name: Install Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd
+      - name: Build Linux .deb package
+        run: bash desktop/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: desktop/dist/CAVEQIS-*-linux-amd64.deb
+
+  android:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Build Android APK
+        env:
+          CAVEQIS_ANDROID_KEYSTORE_B64: ${{ secrets.CAVEQIS_ANDROID_KEYSTORE_B64 }}
+          CAVEQIS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.CAVEQIS_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          trap 'rm -f /tmp/caveqis.p12 /tmp/caveqis-ephemeral.p12' EXIT
+          export CAVEQIS_BUILD_PYTHON="$(which python3)"
+          mkdir -p android/dist
+          if [[ -n "$CAVEQIS_ANDROID_KEYSTORE_B64" && -n "$CAVEQIS_ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "$CAVEQIS_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/caveqis.p12
+            export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis.p12
+            gradle -p android :app:assembleRelease --no-daemon
+            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.5.0-android.apk
+          else
+            # Free self-signed release keystore so the APK is directly installable.
+            keytool -genkeypair -v -keystore /tmp/caveqis-ephemeral.p12 -storetype PKCS12 \
+              -alias caveqis -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass caveqis-release -keypass caveqis-release \
+              -dname "CN=CAVEQIS, O=CAVEQIS Project"
+            export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis-ephemeral.p12
+            export CAVEQIS_ANDROID_KEYSTORE_PASSWORD=caveqis-release
+            gradle -p android :app:assembleRelease --no-daemon
+            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.5.0-android.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: android/dist/CAVEQIS-*-android.apk
+
+  macos:
+    needs: tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - name: Build & ad-hoc sign macOS DMG
+        run: bash desktop/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: desktop/dist/CAVEQIS-*-macos-*.dmg
+
+  ios:
+    needs: tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install iOS packaging dependencies
+        run: |
+          brew install xcodegen
+          python3 -m pip install --upgrade pip pillow
+      - name: Build & ad-hoc sign iOS IPA (offline SymPy)
+        run: bash ios/build-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: ios/dist/CAVEQIS-*-ios.ipa
+
+  release:
+    needs: [windows, linux, android, macos, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caveqis-1.5.0-all-platforms
+          path: release-assets/*
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ "$tag" != v* ]]; then tag="v1.5.0"; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+          else
+            gh release create "$tag" release-assets/* \
+              --title "CAVEQIS ${tag} — Windows, Linux, Android, macOS, and iOS" \
+              --notes "CAVEQIS ${tag} adds macOS (.dmg, ad-hoc signed) and iOS (.ipa, offline SymPy, ad-hoc signed), iOS Liquid Glass UI, dynamic animated startup splash, reordered math keypads (+ − × ÷ ( ) first), simultaneous graph + slider visibility on all platforms, and sidebar Check for Updates & About." \
+              --target "$GITHUB_SHA"
+          fi
