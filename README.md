@@ -26,10 +26,10 @@ Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/
 
 ## Overview
 
-- **Symbolic and numerical calculations.** Evaluate exact expressions, simplify or factor algebra, work with matrices and determinants, and compute derivatives, integrals, limits, and series. Choose 0–50 decimal places for approximations, and browse, search, or pin up to 50 local history entries.
+- **Symbolic and numerical calculations.** Evaluate exact expressions (including degree/arcminute/arcsecond `° ′ ″` angles), simplify or factor algebra, work with matrices and determinants, and compute derivatives, integrals, limits, and series. Choose 0–50 decimal places for approximations, and browse, search, or pin up to 50 local history entries.
 - **Equation solving.** Solve single-variable equations, systems of equations, and selected matrix, differential, and integral equations. Enter equations and unknowns in separate fields.
 - **Interactive graphing.** Plot functions, implicit relations, inequalities, parametric curves, polar curves, and statistical charts. Click an intersection to see its coordinates, adjust parameters with sliders directly alongside the coordinate plane on every platform, and export plots as PNGs.
-- **Everyday utilities & Liquid Glass UI.** Convert units and calculate date differences, switch between English and Simplified Chinese, choose Light, Dark, or System Liquid Glass themes (with a **Reduce transparency** option in Settings), and manually check GitHub releases from the sidebar.
+- **Everyday utilities & Liquid Glass UI.** Convert units and calculate date differences, switch between English and Simplified Chinese, choose Light, Dark, or System Liquid Glass themes (with a **Reduce transparency** option in Settings), and check for updates from the sidebar with one-click platform installer downloads.
 
 On desktop, closing the window sends CAVEQIS to the background. On Android, the system Back action does the same. Choose **Settings → When closing → Quit** to exit directly. Mobile editions include a compact on-screen digit strip (`1–9 0 .`) alongside CAVEQIS's reordered math keys (`+ − × ÷ = ( )` first).
 
@@ -86,3 +86,7 @@ When opening an [issue](https://github.com/fengyundn/caveqis/issues), include th
 ## Development
 
 Install the Python requirements in your virtual environment and run `python -m unittest discover -s tests` with that environment active. For frontend checks, run `npm ci --ignore-scripts` and then `npm test` from the repository root.
+
+## Free Use & No-Fee Notice
+
+CAVEQIS is provided free of charge for personal, educational, research, and commercial use. However, **charging fees for, selling, reselling, or paid distribution of this software or any derivative work in any form is strictly prohibited.**
