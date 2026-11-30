@@ -49,6 +49,13 @@ MATRIX_NAMES = {"det"}
 SYMBOLIC_FUNCTION_NAMES = {"f", "g", "h", "y", "u", "v"}
 FUNCTION_NAMES = set(FUNCTIONS) | set(FUNCTION_ALIASES) | CALCULUS_NAMES | MATRIX_NAMES
 SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+DMS_NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+DMS_COMPOUND = re.compile(
+    rf"(?<!\w)(?:({DMS_NUMBER})\s*°(?:\s*({DMS_NUMBER})\s*′)?(?:\s*({DMS_NUMBER})\s*″)?"
+    rf"|({DMS_NUMBER})\s*′(?:\s*({DMS_NUMBER})\s*″)?"
+    rf"|({DMS_NUMBER})\s*″)"
+)
+DMS_UNITS = ("_DMS_DEG", "_DMS_MIN", "_DMS_SEC")
 
 
 def normalize_math_text(text):
@@ -57,6 +64,8 @@ def normalize_math_text(text):
     # Preserve superscripts as powers before NFKC would turn x² into x2.
     text = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+", lambda m: "^(" + m[0].translate(SUPERSCRIPTS) + ")", text)
     text = unicodedata.normalize("NFKC", text)
+    # NFKC decomposes U+2033 (″) into two U+2032 (′′); restore double prime for arcseconds.
+    text = text.replace("′′", "″")
     text = text.translate(str.maketrans({
         "×": "*", "✕": "*", "·": "*", "⋅": "*", "∗": "*",
         "÷": "/", "∕": "/", "⁄": "/", "−": "-", "–": "-", "—": "-",
@@ -67,6 +76,98 @@ def normalize_math_text(text):
     for symbol,name in (("∫","integrate"),("∂","diff"),("∑","sum"),("Σ","sum")):
         text=re.sub(re.escape(symbol)+r"\s*(?=[([{])",name,text)
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def expand_dms_syntax(text):
+    """Convert degree (°), arcminute (′), and arcsecond (″) notation into AST-safe arithmetic."""
+    if not any(symbol in text for symbol in ("°", "′", "″")):
+        return text, False
+    if re.search(r"[°′″]\s*[°′″]", text):
+        raise InputError("度分秒格式有误，请使用如 30°、30°15′、30°15′36″ 的写法。")
+    if any(token in text for token in DMS_UNITS):
+        raise InputError("表达式格式有误，请检查括号、运算符和函数写法。")
+
+    def replace_compound(match):
+        d, dm, ds, m, ms, sec = match.groups()
+        parts = []
+        if d is not None:
+            parts.append(f"({d})*_DMS_DEG")
+        if dm is not None:
+            parts.append(f"({dm})*_DMS_MIN")
+        if ds is not None:
+            parts.append(f"({ds})*_DMS_SEC")
+        if m is not None:
+            parts.append(f"({m})*_DMS_MIN")
+        if ms is not None:
+            parts.append(f"({ms})*_DMS_SEC")
+        if sec is not None:
+            parts.append(f"({sec})*_DMS_SEC")
+        return "(" + "+".join(parts) + ")"
+
+    expanded = DMS_COMPOUND.sub(replace_compound, text)
+    expanded = re.sub(r"(?<=[\w)])°", "*_DMS_DEG", expanded)
+    expanded = re.sub(r"(?<=[\w)])′", "*_DMS_MIN", expanded)
+    expanded = re.sub(r"(?<=[\w)])″", "*_DMS_SEC", expanded)
+    if any(symbol in expanded for symbol in ("°", "′", "″")):
+        raise InputError("度分秒符号须紧跟在数字、变量或括号表达式后，例如 30°15′36″。")
+    return expanded, True
+
+
+def format_dms(degrees_value, decimal_places=None):
+    """Format a finite real degree measure as degrees, minutes, and seconds."""
+    if not isinstance(degrees_value, s.Expr) or degrees_value.free_symbols:
+        return None
+    if degrees_value.is_real is not True or degrees_value.is_finite is not True:
+        return None
+    sign = "-" if degrees_value < 0 else ""
+    magnitude = abs(degrees_value)
+    total_seconds = s.simplify(magnitude * 3600)
+    if total_seconds.is_Integer:
+        sec_int = int(total_seconds)
+        if sec_int == 0:
+            return "0°", r"0^{\circ}"
+        deg_part, rem = divmod(sec_int, 3600)
+        min_part, sec_part = divmod(rem, 60)
+        if min_part == 0 and sec_part == 0:
+            return f"{sign}{deg_part}°", rf"{sign}{deg_part}^{{\circ}}"
+        if sec_part == 0:
+            return f"{sign}{deg_part}°{min_part}′", rf"{sign}{deg_part}^{{\circ}}{min_part}'"
+        return f"{sign}{deg_part}°{min_part}′{sec_part}″", rf"{sign}{deg_part}^{{\circ}}{min_part}'{sec_part}''"
+    places = min(6 if decimal_places is None else decimal_places, 12)
+    try:
+        estimate = Decimal(str(total_seconds.evalf(15)))
+    except Exception:
+        return None
+    if not estimate.is_finite() or estimate.adjusted() > 15:
+        return None
+    with localcontext() as context:
+        context.prec = max(24, estimate.adjusted() + places + 13)
+        if isinstance(total_seconds, s.Rational):
+            sec_dec = Decimal(int(total_seconds.p)) / Decimal(int(total_seconds.q))
+        else:
+            sec_dec = Decimal(str(total_seconds.evalf(context.prec)))
+        sec_dec = sec_dec.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+    whole = int(sec_dec)
+    frac = sec_dec - whole
+    deg_part, rem = divmod(whole, 3600)
+    min_part, sec_int = divmod(rem, 60)
+    sec_val = Decimal(sec_int) + frac
+    if sec_val >= 60:
+        sec_val -= 60
+        min_part += 1
+    if min_part >= 60:
+        min_part -= 60
+        deg_part += 1
+    sec_str = format(sec_val.normalize(), "f") if sec_val != 0 else "0"
+    if "." in sec_str:
+        sec_str = sec_str.rstrip("0").rstrip(".")
+    if deg_part == 0 and min_part == 0 and sec_str == "0":
+        return "0°", r"0^{\circ}"
+    if min_part == 0 and sec_str == "0":
+        return f"{sign}{deg_part}°", rf"{sign}{deg_part}^{{\circ}}"
+    if sec_str == "0":
+        return f"{sign}{deg_part}°{min_part}′", rf"{sign}{deg_part}^{{\circ}}{min_part}'"
+    return f"{sign}{deg_part}°{min_part}′{sec_str}″", rf"{sign}{deg_part}^{{\circ}}{min_part}'{sec_str}''"
 
 
 def split_top_level(text, separators=",;\n"):
@@ -159,6 +260,8 @@ class Parser:
         self.allow_functions = allow_functions
         self.outer_operator = None
         self.outer_arity = 0
+        self.last_dms_used = False
+        self.last_angle_dim = None
 
     def symbol(self, name):
         name = normalize_math_text(name).strip()
@@ -180,6 +283,8 @@ class Parser:
             raise InputError("单个表达式不能超过 1800 个字符。")
         text = normalize_math_text(text).strip()
         text = arithmetic_groups(text)
+        text, has_dms = expand_dms_syntax(text)
+        self.last_dms_used = has_dms
         text = re.sub(r"√\s*(?=\()", "sqrt", text).replace("^", "**")
         try:
             # Support 2x, 2(x+1), and (x+1)(x-1); multi-letter names stay intact.
@@ -219,6 +324,10 @@ class Parser:
                     raise InputError("科学记数法指数须在 -300～300 之间。")
                 return s.Rational(literal)
             if isinstance(node, ast.Name):
+                if has_dms and node.id in DMS_UNITS:
+                    if self.degrees:
+                        return {"_DMS_DEG": s.Integer(1), "_DMS_MIN": s.Rational(1, 60), "_DMS_SEC": s.Rational(1, 3600)}[node.id]
+                    return {"_DMS_DEG": s.pi / 180, "_DMS_MIN": s.pi / 10800, "_DMS_SEC": s.pi / 648000}[node.id]
                 if node.id in CONSTANTS:
                     return CONSTANTS[node.id]
                 return self.symbol(node.id)
@@ -344,6 +453,43 @@ class Parser:
                 except (TypeError, ValueError):
                     raise InputError(f"{name} 的参数数量或取值不正确。") from None
             raise InputError("输入仅接受数学表达式，不支持属性、下标、代码或字符串。")
+
+        def angle_dim(node):
+            if isinstance(node, ast.Expression):
+                return angle_dim(node.body)
+            if isinstance(node, ast.Constant):
+                return 0
+            if isinstance(node, ast.Name):
+                if has_dms and node.id in DMS_UNITS:
+                    return 1
+                return 0 if node.id in CONSTANTS else None
+            if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+                return angle_dim(node.operand)
+            if isinstance(node, ast.BinOp):
+                left_dim, right_dim = angle_dim(node.left), angle_dim(node.right)
+                if left_dim is None or right_dim is None:
+                    return None
+                if isinstance(node.op, (ast.Add, ast.Sub)):
+                    return left_dim if left_dim == right_dim else None
+                if isinstance(node.op, ast.Mult):
+                    return left_dim + right_dim
+                if isinstance(node.op, ast.Div):
+                    return left_dim - right_dim
+                if isinstance(node.op, ast.Pow):
+                    return 0 if left_dim == 0 and right_dim == 0 else None
+                return None
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                fname = FUNCTION_ALIASES.get(node.func.id, node.func.id)
+                if fname in ("abs", "Abs") and len(node.args) == 1:
+                    return angle_dim(node.args[0])
+                if fname in ("sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh"):
+                    return 0
+                if fname in ("asin", "acos", "atan", "atan2"):
+                    return 1
+                return None
+            return None
+
+        self.last_angle_dim = angle_dim(tree) if has_dms else None
 
         try:
             return visit(tree)
@@ -650,6 +796,7 @@ def compute(data):
         note_symbolic_value(value,summation=root=="sum")
     elif category == "calculate":
         expr = p.parse(data.get("expression", ""))
+        dms_used, angle_dim = p.last_dms_used, p.last_angle_dim
         expr = expr.subs(p.substitutions(data.get("substitutions", "")), simultaneous=True)
         operations = {"evaluate": s.simplify, "simplify": s.simplify, "expand": s.expand,
                       "factor": s.factor, "cancel": s.cancel, "trigsimp": s.trigsimp}
@@ -657,6 +804,12 @@ def compute(data):
             raise InputError("未知的科学计算操作。")
         value = operations[op](expr)
         add("计算结果", value)
+        if dms_used and angle_dim == 1 and not value.free_symbols:
+            deg_value = value if p.degrees else s.simplify(value * 180 / s.pi)
+            dms_formatted = format_dms(deg_value, decimal_places)
+            if dms_formatted:
+                dms_text, dms_latex = dms_formatted
+                items.append({"label": "度分秒", "text": dms_text, "latex": dms_latex})
         if p.degrees:
             notes.append("当前三角函数输入为角度；反三角函数结果也以度表示。")
 

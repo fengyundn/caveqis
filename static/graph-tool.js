@@ -109,7 +109,7 @@ function renderGraphKeyboard() {
       return button;
     }));
   }
-  const structureKeys = [[",",","],[";",";"],[".","."],["( )","()"],["[ ]","[]"],["{ }","{}"]];
+  const structureKeys = [["°","°"],["′","′"],["″","″"],[",",","],[";",";"],[".","."],["( )","()"],["[ ]","[]"],["{ }","{}"]];
   const structureContainer = graphElement("graph-structure-keys");
   if (structureContainer) {
     structureContainer.replaceChildren(...structureKeys.map(([label,template])=>{

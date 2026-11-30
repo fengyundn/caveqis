@@ -16,6 +16,15 @@ class ParserTests(unittest.TestCase):
     def test_angle(self):
         self.assertEqual(Parser(degrees=True).parse("sin(30) + asin(1)/180"), 1)
         self.assertEqual(Parser().parse("sin(pi/2)"), 1)
+        self.assertEqual(Parser().parse("sin(30°)"), s.Rational(1, 2))
+        self.assertEqual(Parser(degrees=True).parse("sin(30°)"), s.Rational(1, 2))
+        self.assertEqual(Parser().parse("cos(59°59′60″)"), s.Rational(1, 2))
+        self.assertEqual(Parser(degrees=True).parse("cos(59°59′60″)"), s.Rational(1, 2))
+        self.assertEqual(Parser(degrees=True).parse("-30°15′36″"), s.Rational(-1513, 50))
+        self.assertEqual(Parser().parse("30° / 15°"), 2)
+        for bad in ("°", "30°°", "°30", "15′′′"):
+            with self.subTest(bad=bad), self.assertRaises(InputError):
+                Parser().parse(bad)
 
     def test_reject_code_and_cost(self):
         for text in ["__import__('os')", "x.__class__", "x[0].__class__", "lambda: 1", "(x for x in y)", "9^9^9", "((999^999)^999)^999", "factorial(999999)", "1/0", "root(2,0)", "1e99999"]:
@@ -51,6 +60,39 @@ class ComputationTests(unittest.TestCase):
                 result = self.run_math("calculate", "evaluate", angle="deg", expression=expression)
                 self.assertEqual(result["items"][0]["text"], expected)
         self.assertEqual(self.run_math("calculate","evaluate",angle="deg",expression="sin(30)")["items"][0]["text"],"1/2")
+
+    def test_dms_degree_minute_second_calculations(self):
+        rad_trig = self.run_math("calculate", "evaluate", angle="rad", expression="sin(30°) + cos(59°59′60″)")
+        self.assertEqual(len(rad_trig["items"]), 1)
+        self.assertEqual(rad_trig["items"][0]["text"], "1")
+
+        deg_trig = self.run_math("calculate", "evaluate", angle="deg", expression="sin(30°) + tan(45°)")
+        self.assertEqual(len(deg_trig["items"]), 1)
+        self.assertEqual(deg_trig["items"][0]["text"], "3/2")
+
+        sub_deg = self.run_math("calculate", "evaluate", angle="deg", expression="90° - 12°30′45″")
+        self.assertEqual(sub_deg["items"][0]["text"], "6199/80")
+        self.assertEqual(sub_deg["items"][1]["label"], "度分秒")
+        self.assertEqual(sub_deg["items"][1]["text"], "77°29′15″")
+
+        add_rad = self.run_math("calculate", "evaluate", angle="rad", expression="30°20′ + 15°40′")
+        self.assertEqual(add_rad["items"][0]["text"], "23*pi/90")
+        self.assertEqual(add_rad["items"][1]["text"], "46°")
+
+        div_deg = self.run_math("calculate", "evaluate", angle="deg", expression="10° / 3")
+        self.assertEqual(div_deg["items"][0]["text"], "10/3")
+        self.assertEqual(div_deg["items"][1]["text"], "3°20′")
+
+        neg_deg = self.run_math("calculate", "evaluate", angle="deg", expression="-30°15′36″")
+        self.assertEqual(neg_deg["items"][0]["text"], "-1513/50")
+        self.assertEqual(neg_deg["items"][1]["text"], "-30°15′36″")
+
+        ratio = self.run_math("calculate", "evaluate", angle="rad", expression="30° / 15°")
+        self.assertEqual(len(ratio["items"]), 1)
+        self.assertEqual(ratio["items"][0]["text"], "2")
+
+        eq = self.run_math("equations", "solve", equations="x° = pi/6", variables="x")
+        self.assertEqual(eq["items"][0]["text"], "{30}")
 
     def test_requested_significant_digits(self):
         options = {

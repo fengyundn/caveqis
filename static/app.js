@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.6.0";
 const REPO_URL = "https://github.com/fengyundn/caveqis";
 const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
 const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
@@ -170,7 +170,7 @@ function keypad(target, kind="math", compact=false) {
   const extra = [["ⁿ√","root(,3)"],["[","["],["]","]"],["{","{"],["}","}"],["asin","asin()"],["acos","acos()"],["atan","atan()"],["atan2","atan2(,1)"],["sinh","sinh()"],["cosh","cosh()"],["tanh","tanh()"],["sec","sec()"],["csc","csc()"],["cot","cot()"],["asinh","asinh()"],["acosh","acosh()"],["atanh","atanh()"],["n!","factorial()"],["log₁₀","log10()"],["gamma","gamma()"],["erf","erf()"],["floor","floor()"],["ceil","ceil()"],["conj","conjugate()"],["sign","sign()"],["re","re()"],["im","im()"]];
   const names = ["x","y","z","a","b","c","u","v","w","α","β","θ"].map(letter=>[letter,letter]);
   if (category==="equations") extra.push(["at","at(,x,0)"],["f(x)","f()"],["y(x)","y()"]);
-  const structure = [[",",","],[";",";"]];
+  const structure = [["°","°"],["′","′"],["″","″"],[",",","],[";",";"]];
   if (["matrixA","matrixB","bounds"].includes(target) || target.startsWith("matrix-equation-") || (["calculate","equations"].includes(category) && target==="expression")) structure.push(["换行","\n"]);
   structure.push(["( )","()"],["[ ]","[]"],["{ }","{}"]);
   const buttons = (entries) => entries.map(([label,value])=>`<button type="button" data-insert="${escapeHTML(value)}" data-target="${target}" aria-label="${tr("插入")} ${escapeHTML(tr(label))}" title="${escapeHTML(value)}" class="${value.includes("(") && value !== "(" && value !== "()" ? "accent-key" : ""}">${escapeHTML(tr(label))}</button>`).join("");
@@ -816,6 +816,7 @@ function compareSemver(a, b) {
 const updateDialog = $("#update-dialog");
 const aboutDialog = $("#about-dialog");
 let latestReleaseUrl = RELEASES_URL;
+let latestDownloadUrl = "";
 let updateCheckBusy = false;
 
 function renderPrivacyPolicy() {
@@ -894,8 +895,8 @@ function renderIosGuide() {
           "从 App Store 安装 StosVPN（或 WireGuard 并导入 SideStore 配置），开启本地回环 VPN（仅用于本机签名校验，不会转发外网流量）。"
         ),
         bilingual(
-          "Download CAVEQIS-1.5.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
-          "下载 CAVEQIS-1.5.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
+          "Download CAVEQIS-1.6.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
+          "下载 CAVEQIS-1.6.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
         ),
       ],
     },
@@ -939,24 +940,105 @@ function renderIosGuide() {
   }).join("");
 }
 
-function setUpdateStatus(text, detail = "", releaseUrl = "") {
+function detectUpdatePlatform() {
+  const classes = document.documentElement.classList;
+  if (classes.contains("ios-app")) return "ios";
+  if (classes.contains("mobile-app")) return "android";
+  if (classes.contains("win-app")) return "windows";
+  if (classes.contains("mac-app")) return "macos";
+  if (classes.contains("linux-app")) return "linux";
+  const ua = navigator.userAgent || "";
+  if (/Android/i.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+  if (/Windows/i.test(ua)) return "windows";
+  if (/Macintosh|Mac OS X/i.test(ua)) return "macos";
+  if (/Linux/i.test(ua)) return "linux";
+  return "";
+}
+
+function defaultPlatformDownloadUrl(platform, tag) {
+  const cleanTag = String(tag || "").trim();
+  const ver = cleanTag.replace(/^v/i, "");
+  if (!cleanTag || !ver) return "";
+  const files = {
+    windows: `CAVEQIS-Setup-${ver}-win-x64.exe`,
+    linux: `CAVEQIS-${ver}-linux-amd64.deb`,
+    macos: `CAVEQIS-${ver}-macos-arm64.dmg`,
+    android: `CAVEQIS-${ver}-android.apk`,
+    ios: `CAVEQIS-${ver}-ios.ipa`,
+  };
+  const file = files[platform];
+  if (!file) return "";
+  const url = `${RELEASES_URL}/download/${encodeURIComponent(cleanTag)}/${file}`;
+  return isAllowedRepoUrl(url) ? url : "";
+}
+
+function resolvePlatformDownloadUrl(payload, latest) {
+  if (isAllowedRepoUrl(payload?.downloadUrl)) return payload.downloadUrl;
+  const platform = payload?.platform || detectUpdatePlatform();
+  if (platform && isAllowedRepoUrl(payload?.assets?.[platform])) return payload.assets[platform];
+  const tag = String(payload?.releaseTag || "").trim() || `v${latest}`;
+  return defaultPlatformDownloadUrl(platform, tag);
+}
+
+let lastUpdatePayload = null;
+
+function setUpdateStatus(text, detail = "", releaseUrl = "", downloadUrl = "") {
   $("#update-status-text").textContent = text;
   $("#update-status-detail").textContent = detail;
+  const downloadButton = $("#update-download-latest");
   const openButton = $("#update-open-release");
-  if (releaseUrl) {
-    latestReleaseUrl = releaseUrl;
+  const actions = $("#update-actions");
+  const safeDownload = isAllowedRepoUrl(downloadUrl) ? downloadUrl : "";
+  const safeRelease = isAllowedRepoUrl(releaseUrl) ? releaseUrl : "";
+  if (downloadButton) {
+    latestDownloadUrl = safeDownload;
+    downloadButton.hidden = !safeDownload;
+  }
+  if (safeRelease) {
+    latestReleaseUrl = safeRelease;
     openButton.hidden = false;
+    openButton.className = safeDownload ? "graph-add" : "primary-button";
   } else {
     latestReleaseUrl = RELEASES_URL;
     openButton.hidden = true;
   }
+  if (actions) actions.hidden = !safeDownload && !safeRelease;
 }
 
-async function performManualUpdateCheck() {
+function renderUpdatePayload(payload) {
+  if (!payload) {
+    setUpdateStatus(tr("正在检查更新…"));
+    return;
+  }
+  if (!payload.ok || !payload.latestVersion) {
+    setUpdateStatus(tr("检查更新失败，请稍后重试或前往发布页查看。"), "", RELEASES_URL, "");
+    return;
+  }
+  const latest = String(payload.latestVersion).replace(/^v/i, "");
+  const releaseUrl = isAllowedRepoUrl(payload.releaseUrl) ? payload.releaseUrl : RELEASES_URL;
+  if (compareSemver(latest, APP_VERSION) > 0) {
+    const downloadUrl = resolvePlatformDownloadUrl(payload, latest) || releaseUrl;
+    setUpdateStatus(
+      `${tr("发现新版本")} v${latest}`,
+      payload.releaseName ? `${payload.releaseName} (v${APP_VERSION} → v${latest})` : `v${APP_VERSION} → v${latest}`,
+      releaseUrl,
+      downloadUrl
+    );
+  } else {
+    setUpdateStatus(
+      tr("当前已是最新版本。"),
+      bilingual(`Latest version: v${latest}`, `最新版本：v${latest}`),
+      releaseUrl,
+      ""
+    );
+  }
+}
+
+async function checkForUpdates() {
   if (updateCheckBusy) return;
   updateCheckBusy = true;
-  const checkButton = $("#update-check-now");
-  checkButton.disabled = true;
+  lastUpdatePayload = null;
   setUpdateStatus(tr("正在检查更新…"));
   try {
     let payload;
@@ -969,27 +1051,13 @@ async function performManualUpdateCheck() {
       payload = await response.json();
     }
     if (!payload?.ok || !payload.latestVersion) throw new Error("unavailable");
-    const latest = String(payload.latestVersion).replace(/^v/i, "");
-    const releaseUrl = isAllowedRepoUrl(payload.releaseUrl)
-      ? payload.releaseUrl : RELEASES_URL;
-    if (compareSemver(latest, APP_VERSION) > 0) {
-      setUpdateStatus(
-        `${tr("发现新版本")} v${latest}`,
-        payload.releaseName ? `${payload.releaseName} (${APP_VERSION} → ${latest})` : `v${APP_VERSION} → v${latest}`,
-        releaseUrl
-      );
-    } else {
-      setUpdateStatus(
-        tr("当前已是最新版本。"),
-        bilingual(`Installed: v${APP_VERSION} · Latest on GitHub: v${latest}`, `当前版本：v${APP_VERSION} · GitHub 最新版本：v${latest}`),
-        releaseUrl
-      );
-    }
+    lastUpdatePayload = payload;
+    renderUpdatePayload(payload);
   } catch {
-    setUpdateStatus(tr("检查更新失败，请稍后重试或前往发布页查看。"), "", RELEASES_URL);
+    lastUpdatePayload = { ok: false };
+    renderUpdatePayload(lastUpdatePayload);
   } finally {
     updateCheckBusy = false;
-    checkButton.disabled = false;
   }
 }
 
@@ -1005,11 +1073,12 @@ for (const modal of [updateDialog, aboutDialog]) {
 $("#check-update-sidebar")?.addEventListener("click", () => {
   closeNavigation();
   $("#update-current-version").textContent = "v" + APP_VERSION;
-  setUpdateStatus(tr("点击下方按钮手动检查 GitHub 最新版本。"));
   updateDialog.showModal();
+  checkForUpdates();
 });
+$("#sidebar-version-github")?.addEventListener("click", () => openExternalUrl(REPO_URL));
 $("#close-update")?.addEventListener("click", () => updateDialog.close());
-$("#update-check-now")?.addEventListener("click", performManualUpdateCheck);
+$("#update-download-latest")?.addEventListener("click", () => openExternalUrl(latestDownloadUrl || latestReleaseUrl));
 $("#update-open-release")?.addEventListener("click", () => openExternalUrl(latestReleaseUrl));
 
 $("#about-sidebar")?.addEventListener("click", () => {
@@ -1083,6 +1152,8 @@ function syncDesktopWindowOptions() {
 function renderPlatformHints() {
   const isIOS = document.documentElement.classList.contains("ios-app");
   const isMobile = document.documentElement.classList.contains("mobile-app");
+  const keyboardHint = $(".submit-row .keyboard-hint");
+  if (keyboardHint) keyboardHint.hidden = isMobile;
   const iosGuideButton = $("#about-ios-guide");
   if (iosGuideButton) iosGuideButton.hidden = !isIOS;
   const iosGuidePanel = $("#ios-guide-panel");
@@ -1151,7 +1222,8 @@ $("#language-select").addEventListener("change", event => {
   localizeShell();
   renderPlatformHints();
   renderHeading(); renderHistory(); renderGuide(); renderPrivacyPolicy(); renderIosGuide(); renderServiceState();
-  if (!updateDialog?.open) setUpdateStatus(tr("点击下方按钮手动检查 GitHub 最新版本。"));
+  if (updateDialog?.open) renderUpdatePayload(lastUpdatePayload);
+  else setUpdateStatus(tr("正在检查更新…"));
   $("#toast").hidden = true;
   if (utilityPage) {
     renderUtilityView(utilityPage);

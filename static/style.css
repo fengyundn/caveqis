@@ -519,7 +519,7 @@ button.math-key-held { background: var(--tint); color: var(--primary); }
 }
 
 /* ==========================================================================
-   CAVEQIS 1.5.0 · iOS Liquid Glass ("水滴屏") Aesthetic & Dynamic Splash
+   CAVEQIS 1.6.0 · iOS Liquid Glass ("水滴屏") Aesthetic & Dynamic Splash
    ========================================================================== */
 :root {
   --bg: #e8efff;
@@ -1543,4 +1543,73 @@ body.dark .splash-glyph {
     padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
     min-height: 58px;
   }
+}
+
+/* v1.6.0 · GitHub Version Badge (Sidebar Bottom & Update Dialog) and Mobile Submit Row */
+.github-version-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.github-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+.sheet-subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sheet-subtitle .github-version-badge {
+  color: var(--primary);
+}
+
+.sidebar-bottom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 14px 4px 0;
+}
+
+.sidebar-bottom > span:last-child {
+  margin-left: 0;
+}
+
+.sidebar-bottom-engine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.sidebar-version-link {
+  padding: 5px 8px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sidebar-text);
+  background: var(--sidebar-hover);
+  border: 1px solid var(--glass-edge);
+  justify-content: center;
+  transition: background .16s ease, color .16s ease, border-color .16s ease;
+}
+
+.sidebar-version-link:hover {
+  color: var(--primary);
+  border-color: rgba(97, 91, 219, 0.35);
+}
+
+.mobile-app .keyboard-hint {
+  display: none;
+}
+
+.mobile-app .submit-row {
+  justify-content: flex-end;
 }

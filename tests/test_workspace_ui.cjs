@@ -799,6 +799,7 @@ test("math keypads place basic arithmetic operators and parentheses first across
     const structureKeys = selector => [...app.$(selector).querySelectorAll("button")].map(b=>b.textContent);
     const expected = ["+","−","×","÷","=","(",")"];
     assert.deepEqual(firstKeys('[data-for="expression"] .keypad'),expected);
+    assert.deepEqual(structureKeys('[data-for="expression"] .keypad-structure').slice(0,4),["°","′","″",","]);
     assert.deepEqual(structureKeys('[data-for="expression"] .keypad-structure').slice(-4),["( )","[ ]","{ }","⌫"]);
     app.$('[data-category="equations"]').click();
     assert.deepEqual(firstKeys('[data-for="expression"] .keypad'),expected);
@@ -808,6 +809,7 @@ test("math keypads place basic arithmetic operators and parentheses first across
     assert.deepEqual(firstKeys('[data-for="lower"] .keypad'),expected);
     app.$('[data-category="graph"]').click();
     assert.deepEqual(firstKeys("#graph-key-grid"),expected);
+    assert.deepEqual(structureKeys("#graph-structure-keys").slice(0,4),["°","′","″",","]);
     assert.deepEqual(structureKeys("#graph-structure-keys").slice(-3),["( )","[ ]","{ }"]);
   } finally {app.close();}
 });
@@ -847,28 +849,50 @@ test("macOS and iOS keep the coordinate plane and parameter sliders visible toge
   } finally {dom.window.close();}
 });
 
-test("sidebar check for updates and about dialogs work with version, links, and non-commercial policy",async()=>{
+test("sidebar check for updates auto-checks with GitHub version badges, direct platform download, and about dialogs work",async()=>{
   const opened = [];
-  const app=workspace({desktop:true});
+  const app=workspace({desktop:true,userAgent:"Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1"});
   try {
     app.window.CaveqisDesktop.openExternal = async url => opened.push(url);
     app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.5.0", latestVersion:"1.6.0",
-      releaseName:"CAVEQIS 1.6.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0"
+      ok:true, currentVersion:"1.6.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
+      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0"
     });
+    assert.equal(app.$(".submit-row .keyboard-hint").hidden, false);
+    const sidebarVersion = app.$("#sidebar-version-github");
+    assert.ok(sidebarVersion);
+    assert.ok(sidebarVersion.querySelector("svg.github-icon"));
+    assert.equal(app.$("#sidebar-bottom-version").textContent, "v1.6.0");
+    sidebarVersion.click();
+    assert.equal(opened.at(-1), "https://github.com/fengyundn/caveqis");
+
     const updateBtn = app.$("#check-update-sidebar");
-    assert.match(updateBtn.textContent,/v1\.5\.0/);
+    assert.match(updateBtn.textContent,/v1\.6\.0/);
     const updateDialog = app.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
     updateDialog.close = () => { updateDialog.open = false; };
+    assert.equal(app.$("#update-check-now"), null);
+    assert.ok(app.$("#update-current-version").parentElement.querySelector("svg.github-icon"));
     updateBtn.click();
     assert.equal(updateDialog.open,true);
-    app.$("#update-check-now").click();
     await new Promise(resolve=>setImmediate(resolve));
-    assert.match(app.$("#update-status-text").textContent,/1\.6\.0/);
+    assert.match(app.$("#update-status-text").textContent,/1\.7\.0/);
+    assert.equal(app.$("#update-status-card").querySelector("svg.github-icon"), null);
+    assert.equal(app.$("#update-download-latest").hidden,false);
+    app.$("#update-download-latest").click();
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-Setup-1.7.0-win-x64.exe");
     assert.equal(app.$("#update-open-release").hidden,false);
     app.$("#update-open-release").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0");
+
+    app.window.CaveqisDesktop.checkUpdate = async () => ({
+      ok:true, currentVersion:"1.6.0", latestVersion:"1.6.0", releaseTag:"v1.6.0",
+      releaseName:"CAVEQIS 1.6.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0"
+    });
+    updateBtn.click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(app.$("#update-download-latest").hidden,true);
+    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v1.6.0");
 
     const aboutDialog = app.$("#about-dialog");
     aboutDialog.showModal = () => { aboutDialog.open = true; };
@@ -888,6 +912,23 @@ test("sidebar check for updates and about dialogs work with version, links, and 
     app.setLanguage("zh");
     assert.match(app.$("#privacy-policy-content").textContent,/允许.*商业用途.*收费/u);
   } finally {app.close();}
+
+  const androidOpened = [];
+  const android = workspace({android:true});
+  try {
+    android.window.CaveqisPlatform.openExternal = url => androidOpened.push(url);
+    android.window.CaveqisPlatform.checkUpdate = async () => ({
+      ok:true, currentVersion:"1.6.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
+      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0"
+    });
+    const updateDialog = android.$("#update-dialog");
+    updateDialog.showModal = () => { updateDialog.open = true; };
+    android.$("#check-update-sidebar").click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(android.$("#update-download-latest").hidden, false);
+    android.$("#update-download-latest").click();
+    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-android.apk");
+  } finally {android.close();}
 });
 
 test("mobile digit strip, collapsed graph keyboard, slider step precision, theme bar sync, and reduce transparency work",()=>{
@@ -899,6 +940,7 @@ test("mobile digit strip, collapsed graph keyboard, slider step precision, theme
     assert.deepEqual([...android.$("#graph-digit-keys").children].map(b => b.textContent),
       ["1","2","3","4","5","6","7","8","9","0","."]);
     android.$('[data-category="calculate"]').click();
+    assert.equal(android.$(".submit-row .keyboard-hint").hidden, true);
     const strip = android.$('[data-for="expression"] .mobile-digit-strip');
     assert.ok(strip);
     assert.deepEqual([...strip.children].map(b => b.textContent),

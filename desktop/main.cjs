@@ -16,6 +16,7 @@ const iconPath = path.join(resources, "caveqis.png");
 let window;
 let engine;
 let tray;
+let updateSession;
 let closing = false;
 let closeBehavior = "background";
 let windowLanguage = "en";
@@ -94,6 +95,40 @@ function updateTrayMenu() {
     { label: chinese ? "打开 CAVEQIS" : "Open CAVEQIS", click: restoreWindow },
     { label: chinese ? "退出 CAVEQIS" : "Quit CAVEQIS", click: () => app.quit() },
   ]));
+}
+
+function desktopPlatformKey() {
+  if (process.platform === "win32") return "windows";
+  if (process.platform === "darwin") return "macos";
+  if (process.platform === "linux") return "linux";
+  return "";
+}
+
+function defaultDownloadUrl(platform, tag) {
+  const cleanTag = String(tag || "").trim();
+  const ver = cleanTag.replace(/^v/i, "");
+  if (!cleanTag || !ver) return "";
+  const names = {
+    windows: `CAVEQIS-Setup-${ver}-win-x64.exe`,
+    linux: `CAVEQIS-${ver}-linux-amd64.deb`,
+    macos: `CAVEQIS-${ver}-macos-arm64.dmg`,
+    android: `CAVEQIS-${ver}-android.apk`,
+    ios: `CAVEQIS-${ver}-ios.ipa`,
+  };
+  const file = names[platform];
+  if (!file) return "";
+  return isAllowedRepoUrl(`https://github.com/fengyundn/caveqis/releases/download/${encodeURIComponent(cleanTag)}/${file}`) || "";
+}
+
+function matchAssetDownloadUrl(assets, platform, tag) {
+  const extensions = { windows: ".exe", linux: ".deb", macos: ".dmg", android: ".apk", ios: ".ipa" };
+  const ext = extensions[platform];
+  if (ext && Array.isArray(assets)) {
+    const matched = assets.find((asset) => String(asset?.name || "").toLowerCase().endsWith(ext));
+    const safe = isAllowedRepoUrl(matched?.browser_download_url);
+    if (safe) return safe;
+  }
+  return defaultDownloadUrl(platform, tag);
 }
 
 function isAllowedRepoUrl(rawUrl) {
@@ -270,33 +305,83 @@ if (!app.requestSingleInstanceLock()) {
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
       return { ok: false };
     }
+    if (!updateSession) {
+      updateSession = session.fromPartition("caveqis-update", { cache: false });
+      updateSession.webRequest.onBeforeRequest((details, callback) => {
+        let allowed = false;
+        try {
+          const parsed = new URL(details.url);
+          allowed = parsed.protocol === "https:"
+            && (parsed.hostname === "api.github.com" || parsed.hostname === "github.com");
+        } catch { allowed = false; }
+        callback({ cancel: !allowed });
+      });
+    }
+    const currentVersion = app.getVersion();
+    const userAgent = `CAVEQIS/${currentVersion}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await net.fetch("https://api.github.com/repos/fengyundn/caveqis/releases/latest", {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": `CAVEQIS/${app.getVersion()}`,
-        },
+      try {
+        const response = await updateSession.fetch("https://api.github.com/repos/fengyundn/caveqis/releases/latest", {
+          headers: {
+            Accept: "application/vnd.github+json",
+            "User-Agent": userAgent,
+          },
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          let finalHost = "";
+          try { finalHost = new URL(response.url).hostname; } catch { finalHost = ""; }
+          if (!finalHost || finalHost === "api.github.com") {
+            const text = await response.text();
+            if (text.length <= 131072) {
+              const data = JSON.parse(text);
+              const tag = String(data?.tag_name || "").trim();
+              if (tag) {
+                const platform = desktopPlatformKey();
+                const htmlUrl = isAllowedRepoUrl(data?.html_url) || "https://github.com/fengyundn/caveqis/releases";
+                const downloadUrl = matchAssetDownloadUrl(data?.assets, platform, tag);
+                return {
+                  ok: true,
+                  currentVersion,
+                  latestVersion: tag.replace(/^v/i, ""),
+                  releaseTag: tag,
+                  releaseName: String(data?.name || tag),
+                  releaseUrl: htmlUrl,
+                  downloadUrl,
+                  platform,
+                  publishedAt: String(data?.published_at || ""),
+                };
+              }
+            }
+          }
+        }
+      } catch { /* Fall through to GitHub release redirect fallback. */ }
+
+      const fallback = await updateSession.fetch("https://github.com/fengyundn/caveqis/releases/latest", {
+        headers: { "User-Agent": userAgent },
+        redirect: "manual",
         signal: controller.signal,
       });
-      if (!response.ok) return { ok: false };
-      let finalHost = "";
-      try { finalHost = new URL(response.url).hostname; } catch { finalHost = ""; }
-      if (finalHost && finalHost !== "api.github.com") return { ok: false };
-      const text = await response.text();
-      if (text.length > 131072) return { ok: false };
-      const data = JSON.parse(text);
-      const tag = String(data?.tag_name || "").trim();
+      const candidate = fallback.headers.get("location") || fallback.url || "";
+      const safeUrl = isAllowedRepoUrl(candidate);
+      if (!safeUrl) return { ok: false };
+      const match = /\/releases\/tag\/([^/?#]+)/i.exec(new URL(safeUrl).pathname);
+      if (!match) return { ok: false };
+      const tag = decodeURIComponent(match[1]).trim();
       if (!tag) return { ok: false };
-      const htmlUrl = isAllowedRepoUrl(data?.html_url) || "https://github.com/fengyundn/caveqis/releases";
+      const platform = desktopPlatformKey();
       return {
         ok: true,
-        currentVersion: app.getVersion(),
+        currentVersion,
         latestVersion: tag.replace(/^v/i, ""),
-        releaseName: String(data?.name || tag),
-        releaseUrl: htmlUrl,
-        publishedAt: String(data?.published_at || ""),
+        releaseTag: tag,
+        releaseName: tag,
+        releaseUrl: safeUrl,
+        downloadUrl: defaultDownloadUrl(platform, tag),
+        platform,
+        publishedAt: "",
       };
     } catch {
       return { ok: false };

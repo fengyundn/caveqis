@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-version="1.5.0"
+version="1.6.0"
 bash prepare_web.sh
 
 xcodegen generate
@@ -36,7 +36,7 @@ plist_path, expected_ver = sys.argv[1], sys.argv[2]
 with open(plist_path, "rb") as fh:
     plist = plistlib.load(fh)
 assert plist.get("CFBundleShortVersionString") == expected_ver, f"Unexpected version: {plist.get('CFBundleShortVersionString')}"
-assert plist.get("CFBundleVersion") == "150", f"Unexpected build: {plist.get('CFBundleVersion')}"
+assert plist.get("CFBundleVersion") == "160", f"Unexpected build: {plist.get('CFBundleVersion')}"
 assert plist.get("NSAppTransportSecurity", {}).get("NSAllowsLocalNetworking") is True, "Missing NSAllowsLocalNetworking"
 assert "UILaunchScreen" in plist, "Missing UILaunchScreen"
 assert "UISupportedInterfaceOrientations" in plist, "Missing UISupportedInterfaceOrientations"

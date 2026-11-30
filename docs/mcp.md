@@ -1,6 +1,6 @@
 # CAVEQIS MCP
 
-CAVEQIS 1.5.0 exposes its local math engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
+CAVEQIS 1.6.0 exposes its local math engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
 
 ## Windows, Linux, and macOS
 

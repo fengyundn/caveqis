@@ -9,7 +9,7 @@ from threading import BoundedSemaphore, Lock, Thread
 
 from calculation import MAX_REQUEST_BYTES, MAX_RESULT_BYTES, compute_bounded, valid_calculation
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = MAX_REQUEST_BYTES + 4096
 

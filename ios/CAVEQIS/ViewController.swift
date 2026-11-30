@@ -215,40 +215,120 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
         }
     }
 
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private static func defaultIosDownloadUrl(tag: String) -> String {
+        let ver = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+        let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
+        let candidate = "https://github.com/fengyundn/caveqis/releases/download/\(encodedTag)/CAVEQIS-\(ver)-ios.ipa"
+        return allowedRepoURL(candidate)?.absoluteString ?? ""
+    }
+
+    private static func matchIosDownloadUrl(release: [String: Any], tag: String) -> String {
+        if let assets = release["assets"] as? [[String: Any]] {
+            for asset in assets {
+                let name = (asset["name"] as? String ?? "").lowercased()
+                let url = asset["browser_download_url"] as? String ?? ""
+                if name.hasSuffix(".ipa"), let safe = allowedRepoURL(url) {
+                    return safe.absoluteString
+                }
+            }
+        }
+        return defaultIosDownloadUrl(tag: tag)
+    }
+
     private func checkForUpdates(id: Int) {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
         guard let url = URL(string: "https://api.github.com/repos/fengyundn/caveqis/releases/latest") else {
             dispatchUpdate(id: id, json: "{\"ok\":false}")
             return
         }
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
         request.setValue("CAVEQIS/\(version)", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             guard let self else { return }
-            guard let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  http.url?.scheme?.lowercased() == "https",
-                  http.url?.host?.lowercased() == "api.github.com",
-                  let data,
-                  data.count <= 131072,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = (obj["tag_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !tag.isEmpty else {
+            if let http = response as? HTTPURLResponse,
+               http.statusCode == 200,
+               http.url?.scheme?.lowercased() == "https",
+               http.url?.host?.lowercased() == "api.github.com",
+               let data,
+               data.count <= 131072,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let tag = (obj["tag_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !tag.isEmpty {
+                let rawHtmlUrl = obj["html_url"] as? String ?? ""
+                let htmlUrl = Self.allowedRepoURL(rawHtmlUrl)?.absoluteString ?? "https://github.com/fengyundn/caveqis/releases"
+                let latest = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+                let result: [String: Any] = [
+                    "ok": true,
+                    "currentVersion": version,
+                    "latestVersion": latest,
+                    "releaseTag": tag,
+                    "releaseName": (obj["name"] as? String) ?? tag,
+                    "releaseUrl": htmlUrl,
+                    "downloadUrl": Self.matchIosDownloadUrl(release: obj, tag: tag),
+                    "platform": "ios",
+                    "publishedAt": (obj["published_at"] as? String) ?? "",
+                ]
+                if let encoded = try? JSONSerialization.data(withJSONObject: result),
+                   let json = String(data: encoded, encoding: .utf8) {
+                    self.dispatchUpdate(id: id, json: json)
+                    return
+                }
+            }
+            self.checkForUpdatesFallback(id: id, version: version)
+        }.resume()
+    }
+
+    private func checkForUpdatesFallback(id: Int, version: String) {
+        guard let url = URL(string: "https://github.com/fengyundn/caveqis/releases/latest") else {
+            dispatchUpdate(id: id, json: "{\"ok\":false}")
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue("CAVEQIS/\(version)", forHTTPHeaderField: "User-Agent")
+        let delegate = NoRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        session.dataTask(with: request) { [weak self] _, response, _ in
+            defer { session.finishTasksAndInvalidate() }
+            guard let self,
+                  let http = response as? HTTPURLResponse,
+                  (300...399).contains(http.statusCode),
+                  let location = http.value(forHTTPHeaderField: "Location"),
+                  let safeUrl = Self.allowedRepoURL(location),
+                  let range = safeUrl.path.range(of: "/releases/tag/") else {
+                self?.dispatchUpdate(id: id, json: "{\"ok\":false}")
+                return
+            }
+            let rawTag = String(safeUrl.path[range.upperBound...]).split(separator: "/").first.map(String.init) ?? ""
+            let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.isEmpty else {
                 self.dispatchUpdate(id: id, json: "{\"ok\":false}")
                 return
             }
-            let rawHtmlUrl = obj["html_url"] as? String ?? ""
-            let htmlUrl = Self.allowedRepoURL(rawHtmlUrl)?.absoluteString ?? "https://github.com/fengyundn/caveqis/releases"
             let latest = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
             let result: [String: Any] = [
                 "ok": true,
                 "currentVersion": version,
                 "latestVersion": latest,
-                "releaseName": (obj["name"] as? String) ?? tag,
-                "releaseUrl": htmlUrl,
-                "publishedAt": (obj["published_at"] as? String) ?? "",
+                "releaseTag": tag,
+                "releaseName": tag,
+                "releaseUrl": safeUrl.absoluteString,
+                "downloadUrl": Self.defaultIosDownloadUrl(tag: tag),
+                "platform": "ios",
+                "publishedAt": "",
             ]
             if let encoded = try? JSONSerialization.data(withJSONObject: result),
                let json = String(data: encoded, encoding: .utf8) {
