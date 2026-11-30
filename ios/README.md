@@ -10,7 +10,7 @@ Requires macOS with Xcode 15+, `xcodegen`, Python 3 with Pillow (`pip install pi
 bash ios/build-ios.sh
 ```
 
-The ad-hoc signed IPA is written to `ios/dist/CAVEQIS-1.5.0-ios.ipa`.
+The ad-hoc signed IPA is written to `ios/dist/CAVEQIS-1.6.0-ios.ipa`.
 
 ## Installing (Free Signing)
 

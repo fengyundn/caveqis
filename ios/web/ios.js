@@ -30,7 +30,7 @@
       pendingCalc.delete(id);
       clearTimeout(entry.timer);
       if (type === "health") {
-        entry.resolve(response({ ok: Boolean(ok), engine: "SymPy", timeout: 12, version: "1.5.0" }));
+        entry.resolve(response({ ok: Boolean(ok), engine: "SymPy", timeout: 12, version: "1.6.0" }));
       } else if (type === "mcp") {
         entry.resolve(payload);
       } else {
@@ -73,7 +73,7 @@
         return new Promise((resolve) => {
           const timer = setTimeout(() => {
             pendingCalc.delete(id);
-            resolve(response({ ok: true, engine: "SymPy", timeout: 12, version: "1.5.0" }));
+            resolve(response({ ok: true, engine: "SymPy", timeout: 12, version: "1.6.0" }));
           }, 25000);
           pendingCalc.set(id, { resolve, timer });
           ensureWorker().postMessage({ id, type: "health" });

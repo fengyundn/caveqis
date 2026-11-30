@@ -120,7 +120,7 @@ def preview_android_shell():
   <meta charset="UTF-8">
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAVEQIS 1.5.0 · Android 实时预览</title>
+  <title>CAVEQIS 1.6.0 · Android 实时预览</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
@@ -142,7 +142,7 @@ def preview_android_shell():
 <body>
   <div class="stage">
     <div class="toolbar">
-      <span><strong>CAVEQIS 1.5.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <span><strong>CAVEQIS 1.6.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
       <a class="pill" href="/">切换到桌面版视图</a>
       <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+滑块</a>
       <a class="pill" href="/?platform=android#settings" target="android-frame">直接看设置</a>
@@ -159,7 +159,7 @@ def preview_android_shell():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.5.0")
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.6.0")
 
 
 def _is_allowed_repo_url(raw: str) -> bool:
@@ -178,10 +178,42 @@ def _is_allowed_repo_url(raw: str) -> bool:
     return decoded_path == "/fengyundn/caveqis" or decoded_path.startswith("/fengyundn/caveqis/")
 
 
+def _release_asset_urls(tag: str, assets=None) -> dict:
+    from urllib.parse import quote
+
+    ver = tag.lstrip("vV")
+    encoded_tag = quote(tag, safe="")
+    defaults = {
+        "windows": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-Setup-{ver}-win-x64.exe",
+        "linux": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-linux-amd64.deb",
+        "macos": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-macos-arm64.dmg",
+        "android": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-android.apk",
+        "ios": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-ios.ipa",
+    }
+    extensions = {"windows": ".exe", "linux": ".deb", "macos": ".dmg", "android": ".apk", "ios": ".ipa"}
+    result = {k: v for k, v in defaults.items() if _is_allowed_repo_url(v)}
+    if isinstance(assets, list):
+        for platform, ext in extensions.items():
+            for asset in assets:
+                if not isinstance(asset, dict):
+                    continue
+                name = str(asset.get("name") or "").lower()
+                url = str(asset.get("browser_download_url") or "")
+                if name.endswith(ext) and _is_allowed_repo_url(url):
+                    result[platform] = url
+                    break
+    return result
+
+
 @app.get("/api/check-update")
 def check_update():
+    import re
+    import urllib.error
     import urllib.request
-    from urllib.parse import urlsplit
+    from urllib.parse import unquote, urlsplit
+
+    current_version = "1.6.0"
+    user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -190,33 +222,71 @@ def check_update():
                 raise ValueError("Blocked redirect outside api.github.com")
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     opener = urllib.request.build_opener(_StrictGithubRedirect())
     req = urllib.request.Request(
         "https://api.github.com/repos/fengyundn/caveqis/releases/latest",
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "CAVEQIS/1.5.0",
+            "User-Agent": user_agent,
         },
     )
     try:
         with opener.open(req, timeout=8) as resp:
-            payload = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+            payload = json.loads(resp.read(131072).decode("utf-8", errors="replace"))
         tag = str(payload.get("tag_name") or "").strip()
-        if not tag:
-            return jsonify(ok=False, error="No release found"), 502
-        html_url = str(payload.get("html_url") or "")
-        if not _is_allowed_repo_url(html_url):
-            html_url = "https://github.com/fengyundn/caveqis/releases"
-        return jsonify(
-            ok=True,
-            currentVersion="1.5.0",
-            latestVersion=tag.lstrip("vV"),
-            releaseName=str(payload.get("name") or tag),
-            releaseUrl=html_url,
-            publishedAt=str(payload.get("published_at") or ""),
-        )
+        if tag:
+            html_url = str(payload.get("html_url") or "")
+            if not _is_allowed_repo_url(html_url):
+                html_url = "https://github.com/fengyundn/caveqis/releases"
+            return jsonify(
+                ok=True,
+                currentVersion=current_version,
+                latestVersion=tag.lstrip("vV"),
+                releaseTag=tag,
+                releaseName=str(payload.get("name") or tag),
+                releaseUrl=html_url,
+                assets=_release_asset_urls(tag, payload.get("assets")),
+                publishedAt=str(payload.get("published_at") or ""),
+            )
+    except Exception:
+        pass
+
+    fallback_opener = urllib.request.build_opener(_NoRedirect())
+    fallback_req = urllib.request.Request(
+        "https://github.com/fengyundn/caveqis/releases/latest",
+        headers={"User-Agent": user_agent},
+    )
+    location = ""
+    try:
+        with fallback_opener.open(fallback_req, timeout=8) as resp:
+            location = resp.geturl()
+    except urllib.error.HTTPError as err:
+        location = str(err.headers.get("Location") or "")
     except Exception:
         return jsonify(ok=False, error="Update check failed"), 502
+
+    if not _is_allowed_repo_url(location):
+        return jsonify(ok=False, error="Update check failed"), 502
+    match = re.search(r"/releases/tag/([^/?#]+)", urlsplit(location).path, re.IGNORECASE)
+    if not match:
+        return jsonify(ok=False, error="No release found"), 502
+    tag = unquote(match.group(1)).strip()
+    if not tag:
+        return jsonify(ok=False, error="No release found"), 502
+    return jsonify(
+        ok=True,
+        currentVersion=current_version,
+        latestVersion=tag.lstrip("vV"),
+        releaseTag=tag,
+        releaseName=tag,
+        releaseUrl=location,
+        assets=_release_asset_urls(tag),
+        publishedAt="",
+    )
 
 
 @app.post("/api/calculate")

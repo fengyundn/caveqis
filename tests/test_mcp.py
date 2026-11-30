@@ -58,7 +58,7 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "1.5.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "1.6.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
         self.assertEqual({entry["name"] for entry in listed["result"]["tools"]}, {"calculate", "solve", "prepare_graph"})
 

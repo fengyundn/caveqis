@@ -32,6 +32,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -373,6 +374,36 @@ public final class MainActivity extends Activity {
     }
 
     private static String fetchLatestReleaseJson() {
+        String apiPayload = fetchLatestReleaseFromApi();
+        if (apiPayload != null) return apiPayload;
+        String redirectPayload = fetchLatestReleaseFromRedirect();
+        return redirectPayload != null ? redirectPayload : "{\"ok\":false}";
+    }
+
+    private static String defaultAndroidDownloadUrl(String tag) {
+        String ver = tag.replaceFirst("^[vV]", "");
+        String candidate = "https://github.com/fengyundn/caveqis/releases/download/"
+            + Uri.encode(tag) + "/CAVEQIS-" + ver + "-android.apk";
+        return isAllowedRepoUrl(candidate) ? candidate : "";
+    }
+
+    private static String matchAndroidDownloadUrl(JSONObject release, String tag) {
+        JSONArray assets = release.optJSONArray("assets");
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset == null) continue;
+                String name = asset.optString("name", "").toLowerCase(java.util.Locale.ROOT);
+                String url = asset.optString("browser_download_url", "");
+                if (name.endsWith(".apk") && isAllowedRepoUrl(url)) {
+                    return url;
+                }
+            }
+        }
+        return defaultAndroidDownloadUrl(tag);
+    }
+
+    private static String fetchLatestReleaseFromApi() {
         HttpURLConnection conn = null;
         try {
             URL url = new URL("https://api.github.com/repos/fengyundn/caveqis/releases/latest");
@@ -384,21 +415,21 @@ public final class MainActivity extends Activity {
             conn.setRequestProperty("Accept", "application/vnd.github+json");
             conn.setRequestProperty("User-Agent", "CAVEQIS/" + BuildConfig.VERSION_NAME);
             if (conn.getResponseCode() != 200 || !"api.github.com".equalsIgnoreCase(conn.getURL().getHost())) {
-                return "{\"ok\":false}";
+                return null;
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = conn.getInputStream()) {
                 byte[] buffer = new byte[4096];
                 int read;
                 int total = 0;
-                while ((read = in.read(buffer)) != -1 && total < 65536) {
+                while ((read = in.read(buffer)) != -1 && total < 131072) {
                     out.write(buffer, 0, read);
                     total += read;
                 }
             }
             JSONObject release = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
             String tag = release.optString("tag_name", "").trim();
-            if (tag.isEmpty()) return "{\"ok\":false}";
+            if (tag.isEmpty()) return null;
             String htmlUrl = release.optString("html_url", "");
             if (!isAllowedRepoUrl(htmlUrl)) {
                 htmlUrl = "https://github.com/fengyundn/caveqis/releases";
@@ -407,12 +438,56 @@ public final class MainActivity extends Activity {
             result.put("ok", true);
             result.put("currentVersion", BuildConfig.VERSION_NAME);
             result.put("latestVersion", tag.replaceFirst("^[vV]", ""));
+            result.put("releaseTag", tag);
             result.put("releaseName", release.optString("name", tag));
             result.put("releaseUrl", htmlUrl);
+            result.put("downloadUrl", matchAndroidDownloadUrl(release, tag));
+            result.put("platform", "android");
             result.put("publishedAt", release.optString("published_at", ""));
             return result.toString();
         } catch (Exception ignored) {
-            return "{\"ok\":false}";
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String fetchLatestReleaseFromRedirect() {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL("https://github.com/fengyundn/caveqis/releases/latest");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", "CAVEQIS/" + BuildConfig.VERSION_NAME);
+            int code = conn.getResponseCode();
+            String location = conn.getHeaderField("Location");
+            if ((code < 300 || code >= 400) || !isAllowedRepoUrl(location)) {
+                return null;
+            }
+            String path = Uri.parse(location).getPath();
+            if (path == null) return null;
+            int idx = path.indexOf("/releases/tag/");
+            if (idx < 0) return null;
+            String tag = path.substring(idx + "/releases/tag/".length()).trim();
+            int slash = tag.indexOf('/');
+            if (slash >= 0) tag = tag.substring(0, slash);
+            if (tag.isEmpty()) return null;
+            JSONObject result = new JSONObject();
+            result.put("ok", true);
+            result.put("currentVersion", BuildConfig.VERSION_NAME);
+            result.put("latestVersion", tag.replaceFirst("^[vV]", ""));
+            result.put("releaseTag", tag);
+            result.put("releaseName", tag);
+            result.put("releaseUrl", location);
+            result.put("downloadUrl", defaultAndroidDownloadUrl(tag));
+            result.put("platform", "android");
+            result.put("publishedAt", "");
+            return result.toString();
+        } catch (Exception ignored) {
+            return null;
         } finally {
             if (conn != null) conn.disconnect();
         }

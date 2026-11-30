@@ -157,3 +157,15 @@ test("adaptive samples leave gaps at jumps and invalid data produce diagnostics"
   assert.deepEqual([...view.toWorld(0,0)],[-2,4]);
   assert.deepEqual([...view.toWorld(600,300)],[6,2]);
 });
+
+test("graph math evaluates degree, arcminute, and arcsecond notation",()=>{
+  const compiled = compileGraphRows([
+    {text:"y = sin(30°)",visible:true},
+    {text:"y = cos(59°59′60″)",visible:true},
+    {text:"y = sin(x°)",visible:true},
+  ]);
+  assert.ok(compiled.results.every(r=>!r.error), compiled.results.map(r=>r.error).join("; "));
+  assert.ok(Math.abs(compiled.results[0].plot.evaluate({x:0}) - 0.5) < 1e-12);
+  assert.ok(Math.abs(compiled.results[1].plot.evaluate({x:0}) - 0.5) < 1e-12);
+  assert.ok(Math.abs(compiled.results[2].plot.evaluate({x:90}) - 1) < 1e-12);
+});

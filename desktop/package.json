@@ -1,7 +1,7 @@
 {
   "name": "caveqis",
   "productName": "CAVEQIS",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "CAVEQIS offline mathematical toolbox",
   "homepage": "https://github.com/fengyundn/caveqis",

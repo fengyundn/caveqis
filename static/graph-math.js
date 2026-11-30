@@ -139,8 +139,14 @@ function graphEvaluateCalculus(name, body, variable, bounds, scope) {
 
 function normalizeGraphExpression(text) {
   const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻";
-  return text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g, chars => "^("+[...chars].map(char=>"0123456789+-"[superscripts.indexOf(char)]).join("")+")")
+  const dmsNumber = String.raw`(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?`;
+  const dmsCompound = new RegExp(
+    String.raw`(?<![\p{L}\p{N}_])(?:(${dmsNumber})\s*°(?:\s*(${dmsNumber})\s*′)?(?:\s*(${dmsNumber})\s*″)?|(${dmsNumber})\s*′(?:\s*(${dmsNumber})\s*″)?|(${dmsNumber})\s*″)`,
+    "gu"
+  );
+  let normalized = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g, chars => "^("+[...chars].map(char=>"0123456789+-"[superscripts.indexOf(char)]).join("")+")")
     .normalize("NFKC").toLowerCase().trim()
+    .replace(/′′/g,"″")
     .replace(/[−–—]/g,"-").replace(/[×·⋅∗]/g,"*").replace(/[÷∕⁄]/g,"/").replace(/\*\*/g,"^")
     .replace(/【|〔/g,"[").replace(/】|〕/g,"]").replace(/、/g,",").replace(/(?<=\d)。(?=\d)/g,".")
     .replace(/π|圆周率/g,"pi").replace(/自然常数|欧拉数/g,"e").replace(/θ/g,"theta")
@@ -148,6 +154,24 @@ function normalizeGraphExpression(text) {
     .replace(graphAliasPattern,word=>graphAliases[word])
     .replace(/∫(?=\s*\()/g,"integrate").replace(/[∑σ](?=\s*\()/g,"sum").replace(/∏(?=\s*\()/g,"prod")
     .replace(/∂(?=\s*\()/g,"diff");
+  if (/[°′″]/.test(normalized)) {
+    if (/[°′″]\s*[°′″]/.test(normalized)) return normalized;
+    normalized = normalized.replace(dmsCompound, (_, d, dm, ds, m, ms, sec) => {
+      const parts = [];
+      if (d !== undefined) parts.push(`(${d})*pi/180`);
+      if (dm !== undefined) parts.push(`(${dm})*pi/10800`);
+      if (ds !== undefined) parts.push(`(${ds})*pi/648000`);
+      if (m !== undefined) parts.push(`(${m})*pi/10800`);
+      if (ms !== undefined) parts.push(`(${ms})*pi/648000`);
+      if (sec !== undefined) parts.push(`(${sec})*pi/648000`);
+      return "(" + parts.join("+") + ")";
+    });
+    normalized = normalized
+      .replace(/(?<=[\p{L}\p{N}_)])°/gu, "*(pi/180)")
+      .replace(/(?<=[\p{L}\p{N}_)])′/gu, "*(pi/10800)")
+      .replace(/(?<=[\p{L}\p{N}_)])″/gu, "*(pi/648000)");
+  }
+  return normalized;
 }
 
 function graphSplit(text, separator) {
