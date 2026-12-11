@@ -28,12 +28,12 @@ Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/
 
 - **Symbolic and numerical calculations.** Evaluate exact expressions (including degree/arcminute/arcsecond `° ′ ″` angles), simplify or factor algebra, work with matrices and determinants, and compute derivatives, integrals, limits, and series. Choose 0–50 decimal places for approximations, and browse, search, or pin up to 50 local history entries.
 - **Equation solving.** Solve single-variable equations, systems of equations, and selected matrix, differential, and integral equations. Enter equations and unknowns in separate fields.
-- **Interactive graphing.** Plot functions, implicit relations, inequalities, parametric curves, polar curves, and statistical charts. Click an intersection to see its coordinates, adjust parameters with sliders (including Desmos-style auto-play bounce animation) directly alongside the coordinate plane on every platform, and export plots as PNGs.
+- **Interactive graphing.** Plot functions, implicit relations, inequalities, parametric curves, polar curves, and statistical charts. Click an intersection to see its coordinates, adjust parameters with sliders (including continuous back-and-forth auto-play animation) directly alongside the coordinate plane on every platform, and export plots as PNGs.
 - **Everyday utilities & Liquid Glass UI.** Convert units and calculate date differences, switch between English and Simplified Chinese, choose Light, Dark, or System Liquid Glass themes (with a **Reduce transparency** option in Settings), and check for stable or **Pre-Release** updates with scrollable release notes and one-click platform installer downloads.
 
 On desktop, closing the window sends CAVEQIS to the background. On Android, the system Back action does the same. Choose **Settings → When closing → Quit** to exit directly. SymPy pre-warms in the background on startup so the first calculation responds rapidly, and mobile editions default keypad inputs to no-popup mode (`inputmode="none"`) with an on-demand **System keyboard** toggle alongside the compact digit strip (`1–9 0 .`) and reordered math keys (`+ − × ÷ = ( )` first).
 
-Connect an AI client to the local calculation engine with the [MCP configuration guide](docs/mcp.md). A browser edition can run locally or on a server. CAVEQIS uses SymPy for symbolic computation and KaTeX for formula rendering.
+Connect an AI client to the 12 built-in local MCP tools (symbolic math, calculus, matrices, unit conversion, date calculation, and graphing) with the [MCP configuration guide](docs/mcp.md). A browser edition can run locally or on a server. CAVEQIS uses SymPy for symbolic computation and KaTeX for formula rendering.
 
 ## Installing
 
