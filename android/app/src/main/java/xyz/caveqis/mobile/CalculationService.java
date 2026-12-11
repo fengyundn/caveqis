@@ -47,6 +47,7 @@ public final class CalculationService extends Service {
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper(), this::handle));
     private Runnable timeout;
     private volatile Messenger lastMcpClient;
+    private volatile boolean warmupQueued;
     private boolean foregroundActive;
 
     static String failure(String message) {
@@ -54,7 +55,20 @@ public final class CalculationService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) {
+        scheduleWarmup();
         return messenger.getBinder();
+    }
+
+    private void scheduleWarmup() {
+        if (warmupQueued) return;
+        warmupQueued = true;
+        worker.execute(() -> {
+            try {
+                calculatorPython().getModule("mobile_calculation").callAttr("warmup");
+            } catch (RuntimeException error) {
+                Log.w("CAVEQIS", "Background SymPy warmup skipped", error);
+            }
+        });
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

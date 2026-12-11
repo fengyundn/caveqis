@@ -1,6 +1,6 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {insertTemplate,backspace} = require("../static/math-input.js");
+const {insertTemplate,backspace,installKeyPreviews} = require("../static/math-input.js");
 
 test("empty function places the caret inside its parentheses",()=>{
   assert.deepEqual(insertTemplate("x=",2,2,"exp()"),{value:"x=exp()",start:6,end:6});
@@ -27,4 +27,59 @@ test("Chinese text remains intact and backspace handles full Unicode characters"
   assert.deepEqual(insertTemplate("力=",2,2,"温度"),{value:"力=温度",start:4,end:4});
   assert.equal(backspace("力=𝑥",4,4).value,"力=");
   assert.equal(backspace("力=温度",2,4).value,"力=");
+});
+test("installKeyPreviews suppresses duplicate trusted touch click even when detail is 0, without blocking keyboard Enter",()=>{
+  const docListeners = {};
+  const viewListeners = {};
+  const dispatched = [];
+  const preview = { className: "", hidden: false, style: {}, offsetWidth: 20, offsetHeight: 20, setAttribute(){} };
+  const button = {
+    dataset: { insert: "1" },
+    textContent: "1",
+    disabled: false,
+    isConnected: true,
+    classList: { add(){}, remove(){} },
+    getBoundingClientRect: () => ({ left: 10, right: 50, top: 10, bottom: 50 }),
+    closest: () => button,
+    dispatchEvent(ev) { dispatched.push(ev); return true; },
+  };
+  const view = {
+    innerWidth: 400,
+    MouseEvent: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); this.isTrusted = false; } },
+    addEventListener(type, fn) { (viewListeners[type] ||= []).push(fn); },
+  };
+  const doc = {
+    defaultView: view,
+    body: { append(){} },
+    createElement: () => preview,
+    addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
+  };
+  installKeyPreviews(doc);
+
+  // Pointer tap fires synthetic click on pointerup.
+  docListeners.pointerdown[0]({ target: button, button: 0, pointerId: 1, isPrimary: true, preventDefault(){} });
+  viewListeners.pointerup[0]({ type: "pointerup", pointerId: 1, clientX: 25, clientY: 25 });
+  assert.equal(dispatched.length, 1);
+
+  // Follow-up native trusted click with detail === 0 MUST be suppressed (prevents '11' double input).
+  let prevented = false, stopped = false;
+  docListeners.click[0]({
+    isTrusted: true, detail: 0, target: button,
+    preventDefault() { prevented = true; },
+    stopImmediatePropagation() { stopped = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+
+  // Keyboard activation after a tap MUST NOT be suppressed.
+  docListeners.pointerdown[0]({ target: button, button: 0, pointerId: 2, isPrimary: true, preventDefault(){} });
+  viewListeners.pointerup[0]({ type: "pointerup", pointerId: 2, clientX: 25, clientY: 25 });
+  docListeners.keydown[0]({ key: "Enter" });
+  let kbPrevented = false;
+  docListeners.click[0]({
+    isTrusted: true, detail: 0, target: button,
+    preventDefault() { kbPrevented = true; },
+    stopImmediatePropagation() { kbPrevented = true; },
+  });
+  assert.equal(kbPrevented, false);
 });

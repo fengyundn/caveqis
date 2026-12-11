@@ -81,7 +81,8 @@ document.getElementById("formula-builder-form").addEventListener("submit",event=
     return;
   }
   formulaBuilder.close();
-  target.focus();
+  if (window.mathInput?.focusVirtualInput) window.mathInput.focusVirtualInput(target);
+  else target.focus({preventScroll:true});
   target.value = value;
   target.setSelectionRange(start+template.length,start+template.length);
   target.dispatchEvent(new Event("input",{bubbles:true}));

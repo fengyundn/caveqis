@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld("CaveqisDesktop", {
   openExternal(url) {
     return ipcRenderer.invoke("caveqis:open-external", url);
   },
-  checkUpdate() {
-    return ipcRenderer.invoke("caveqis:check-update");
+  checkUpdate(options = {}) {
+    return ipcRenderer.invoke("caveqis:check-update", Boolean(options?.prerelease));
   },
 });

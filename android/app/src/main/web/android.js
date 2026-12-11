@@ -48,6 +48,7 @@
     },
     isSystemDark() { return native.isSystemDark(); },
     setTheme(dark) { native.setTheme?.(Boolean(dark)); },
+    hideKeyboard() { native.hideKeyboard?.(); },
     configureMcp: typeof native.configureMcp === "function" ? enabled => new Promise(resolve => {
       const id = nextId++;
       const timer = setTimeout(() => {
@@ -66,14 +67,19 @@
     },
     copyText(text) { native.copyText(text); },
     openExternal(url) { native.openExternal?.(url); },
-    checkUpdate: typeof native.checkUpdate === "function" ? () => new Promise(resolve => {
+    checkUpdate: typeof native.checkUpdate === "function" ? (options = {}) => new Promise(resolve => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pendingUpdates.delete(id);
         resolve({ ok: false });
-      }, 10000);
+      }, 16000);
       pendingUpdates.set(id, payload => { clearTimeout(timer); resolve(payload); });
-      native.checkUpdate(id);
+      const prerelease = Boolean(options?.prerelease);
+      if (typeof native.checkUpdateWithOptions === "function") {
+        native.checkUpdateWithOptions(id, prerelease);
+      } else {
+        native.checkUpdate(id);
+      }
     }) : undefined,
     receiveUpdate(id, payload) {
       const finish = pendingUpdates.get(id);

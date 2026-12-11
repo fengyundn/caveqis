@@ -1,6 +1,6 @@
 # CAVEQIS MCP
 
-CAVEQIS 1.6.0 exposes its local math engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
+CAVEQIS 1.7.0 exposes its local math, unit conversion, date calculation, and graphing engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
 
 ## Windows, Linux, and macOS
 
@@ -37,10 +37,21 @@ The server listens on `127.0.0.1` with a randomly assigned port. Treat the beare
 
 ## Tools
 
+CAVEQIS 1.7.0 provides 12 read-only, schema-validated MCP tools:
+
 | Tool | Example arguments | Result |
 | --- | --- | --- |
-| `calculate` | `{"expression":"1/3+2/5","decimalPlaces":6}` | Exact value and a decimal approximation |
-| `solve` | `{"expression":"x+y=3\nx-y=1","variables":"x,y"}` | Solutions using the specified variables |
-| `prepare_graph` | `{"expressions":["y=a*x","a=2"]}` | Graph JSON accepted by the app's graph import |
+| `calculate` | `{"expression":"1/3+2/5","decimalPlaces":6}` | General exact & numerical calculation across all CAVEQIS categories |
+| `evaluate_expression` | `{"expression":"(x^2-1)/(x-1)","operation":"cancel"}` | Evaluate, simplify, expand, factor, cancel, or simplify trigonometry |
+| `solve` | `{"expression":"x+y=3\nx-y=1","variables":"x,y"}` | Solve scalar equations, systems, numeric roots, ODEs, Volterra integral or matrix equations |
+| `calculus` | `{"operation":"definite","expression":"sin(x)","variables":"x","lower":"0","upper":"pi"}` | Derivatives, partials, gradients, Hessians, integrals, limits, Taylor/Laurent series, summations |
+| `matrix` | `{"operation":"eigen","matrixA":"2,1\n1,2"}` | Matrix arithmetic, inverse, rank, trace, RREF, eigenvalues/eigenvectors, LU, Hadamard |
+| `determinant` | `{"operation":"det","matrixA":"a,2\n3,a"}` | Determinants, minors, cofactors, row/column expansions, and determinant expressions |
+| `solve_matrix_equation` | `{"equation":"A*X=B","unknown":"X","matrices":{"A":"1,2\n0,1","B":"2\n3"}}` | Solve symbolic matrix product equations (`A*X*B=D`, `ABC=D`, etc.) |
+| `batch_calculate` | `{"items":[{"expression":"2^10"},{"expression":"sin(pi/6)"}]}` | Run up to 12 calculations in one call within a shared 12-second time budget |
+| `convert_units` | `{"category":"temperature","value":100,"fromUnit":"°C","toUnit":"°F"}` | Offline conversion across 12 physical unit categories |
+| `date_calculate` | `{"mode":"difference","fromDate":"2024-01-01","toDate":"2025-01-01"}` | Calendar date difference or add/subtract years, months, and days (1601–9999) |
+| `prepare_graph` | `{"expressions":["y=a*sin(b*x)"],"sliders":{"a":2,"b":1},"title":"Wave"}` | Version 2 graph JSON accepted by CAVEQIS graph import |
+| `list_capabilities` | `{"section":"all"}` | Inspect all supported tools, operations, unit symbols, and syntax examples |
 
-For matrix computations use `calculate` with `category: "matrix"` and an operation such as `det`. For a matrix equation use `category: "equations"`, `operation: "equation_matrix"` and pass the equation, unknown and matrix entries in the `matrixEquation` JSON string. Exact values are preserved. `decimalPlaces` controls approximations and accepts an integer from 0 through 50.
+Exact values are preserved whenever possible. `decimalPlaces` controls approximations and accepts an integer from 0 through 50.

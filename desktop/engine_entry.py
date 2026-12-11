@@ -20,7 +20,7 @@ if __name__ == "__main__":
 
     from waitress import create_server
 
-    from app import SERVER_OPTIONS, app
+    from app import SERVER_OPTIONS, app, start_warmup
 
     token = os.environ.pop("CAVEQIS_DESKTOP_TOKEN")
     port = int(os.environ.pop("CAVEQIS_DESKTOP_PORT"))
@@ -59,5 +59,6 @@ if __name__ == "__main__":
             os._exit(0)
 
     print("CAVEQIS_READY", flush=True)
+    start_warmup()
     threading.Thread(target=wait_for_window_to_close, daemon=True).start()
     server.run()

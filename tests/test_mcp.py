@@ -58,9 +58,74 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "1.6.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "1.7.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual({entry["name"] for entry in listed["result"]["tools"]}, {"calculate", "solve", "prepare_graph"})
+        expected_tools = {
+            "calculate", "evaluate_expression", "solve", "calculus", "matrix",
+            "determinant", "solve_matrix_equation", "batch_calculate",
+            "convert_units", "date_calculate", "prepare_graph", "list_capabilities",
+        }
+        self.assertEqual({entry["name"] for entry in listed["result"]["tools"]}, expected_tools)
+
+    def test_enriched_math_tools(self):
+        ev = call("evaluate_expression", expression="(x^2-1)/(x-1)", operation="cancel")["result"]["structuredContent"]
+        self.assertTrue(ev["ok"])
+        self.assertEqual(ev["items"][0]["text"], "x + 1")
+
+        calc = call("calculus", operation="definite", expression="sin(x)", variables="x", lower="0", upper="pi")["result"]["structuredContent"]
+        self.assertTrue(calc["ok"])
+        self.assertEqual(calc["items"][0]["text"], "2")
+
+        mat = call("matrix", operation="trace", matrixA="1,2\n3,4")["result"]["structuredContent"]
+        self.assertTrue(mat["ok"])
+        self.assertEqual(mat["items"][0]["text"], "5")
+
+        det = call("determinant", operation="det", matrixA="a,2\n3,a")["result"]["structuredContent"]
+        self.assertTrue(det["ok"])
+        self.assertIn("a**2 - 6", det["items"][0]["text"])
+
+        meq = call("solve_matrix_equation", equation="A*X=B", unknown="X",
+                   matrices={"A": "1,0\n0,2", "B": "3\n4"})["result"]["structuredContent"]
+        self.assertTrue(meq["ok"])
+        self.assertIn("3", meq["items"][0]["text"])
+
+        batch = call("batch_calculate", items=[
+            {"category": "calculate", "operation": "evaluate", "expression": "2^10"},
+            {"category": "calculate", "operation": "evaluate", "expression": "sqrt(9)"},
+        ])["result"]["structuredContent"]
+        self.assertTrue(batch["ok"])
+        self.assertEqual(batch["count"], 2)
+        self.assertEqual(batch["results"][0]["items"][0]["text"], "1024")
+        self.assertEqual(batch["results"][1]["items"][0]["text"], "3")
+
+    def test_units_date_graph_and_capabilities_tools(self):
+        temp = call("convert_units", category="temperature", value=100, fromUnit="C", toUnit="F")["result"]["structuredContent"]
+        self.assertTrue(temp["ok"])
+        self.assertAlmostEqual(temp["result"], 212.0, places=6)
+
+        data_conv = call("convert_units", category="data", value=2, fromUnit="GiB", toUnit="MiB")["result"]["structuredContent"]
+        self.assertTrue(data_conv["ok"])
+        self.assertAlmostEqual(data_conv["result"], 2048.0, places=6)
+
+        diff = call("date_calculate", mode="difference", fromDate="2024-02-28", toDate="2024-03-01")["result"]["structuredContent"]
+        self.assertTrue(diff["ok"])
+        self.assertEqual(diff["totalDays"], 2)
+
+        offset = call("date_calculate", mode="offset", startDate="2024-01-31", direction="add", months=1)["result"]["structuredContent"]
+        self.assertTrue(offset["ok"])
+        self.assertEqual(offset["resultDate"], "2024-02-29")
+
+        graph = call("prepare_graph", expressions=["y=a*sin(x)"], title="Wave", sliders={"a": 2.5},
+                     view={"x": 0, "y": 0, "span": 10})["result"]["structuredContent"]
+        self.assertEqual(graph["title"], "Wave")
+        self.assertEqual(graph["sliders"], {"a": 2.5})
+        self.assertEqual(graph["view"]["span"], 10)
+
+        caps = call("list_capabilities", section="all")["result"]["structuredContent"]
+        self.assertTrue(caps["ok"])
+        self.assertEqual(caps["version"], "1.7.0")
+        self.assertIn("temperature", caps["units"])
+        self.assertEqual(len(caps["tools"]), 12)
 
 
 class MobileTransportTests(unittest.TestCase):
@@ -84,7 +149,7 @@ class MobileTransportTests(unittest.TestCase):
         self.assertEqual(post(headers, Host="example.test")[0], 403)
         status, result = post(headers)
         self.assertEqual(status, 200)
-        self.assertEqual(len(json.loads(result)["result"]["tools"]), 3)
+        self.assertEqual(len(json.loads(result)["result"]["tools"]), 12)
         client.request("GET", url.path, headers=headers)
         result = client.getresponse()
         self.assertEqual(result.status, 405)

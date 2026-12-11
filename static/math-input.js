@@ -30,7 +30,7 @@
     preview.hidden = true;
     document.body.append(preview);
     let held;
-    let releasedKey;
+    let suppressedClick = null;
 
     function placePreview() {
       if (!held) return;
@@ -49,7 +49,9 @@
       held = null;
       preview.hidden = true;
       if (event?.type !== "pointerup") return;
-      releasedKey = button;
+      // Record the just-released key so the browser's follow-up trusted click
+      // (which can have detail === 0 after pointerdown.preventDefault on mobile) is suppressed once.
+      suppressedClick = {button, time: Date.now()};
       const bounds = button.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
           event.clientY < bounds.top || event.clientY > bounds.bottom ||
@@ -62,7 +64,7 @@
       const button = event.target.closest(keys);
       if (!button || button.disabled || event.button !== 0 || event.isPrimary === false) return;
       release();
-      releasedKey = null;
+      suppressedClick = null;
       event.preventDefault();
       held = {button,pointerId:event.pointerId};
       button.classList.add("math-key-held");
@@ -71,8 +73,17 @@
       placePreview();
     });
     for (const event of ["pointerup","pointercancel","lostpointercapture"]) view.addEventListener(event,release,true);
+    document.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") suppressedClick = null;
+    }, true);
     document.addEventListener("click",event=>{
-      if (!releasedKey || !event.isTrusted || !event.detail || event.target.closest(keys)!==releasedKey) return;
+      if (!suppressedClick || !event.isTrusted) return;
+      if (Date.now() - suppressedClick.time > 800) {
+        suppressedClick = null;
+        return;
+      }
+      if (event.target.closest(keys) !== suppressedClick.button) return;
+      suppressedClick = null;
       event.preventDefault();
       event.stopImmediatePropagation();
     },true);
@@ -83,7 +94,70 @@
       if (event.target.closest(keys)) event.preventDefault();
     });
   }
-  const api = {insertTemplate, backspace, installKeyPreviews};
+  function isMobileKeypadMode(doc) {
+    if (!doc) return false;
+    return doc.documentElement.classList.contains("mobile-app")
+      || Boolean(doc.defaultView?.matchMedia?.("(pointer: coarse)")?.matches);
+  }
+  function syncSystemKeyboardButtons(doc, targetId, enabled) {
+    if (!doc) return;
+    for (const btn of doc.querySelectorAll(`[data-system-keyboard="${targetId}"]`)) {
+      btn.setAttribute("aria-pressed", String(Boolean(enabled)));
+      btn.classList.toggle("active", Boolean(enabled));
+    }
+  }
+  function configureVirtualInput(field) {
+    if (!field) return;
+    field.dataset.virtualKeypad = "true";
+    field.dataset.systemKeyboard = "false";
+    if (isMobileKeypadMode(field.ownerDocument)) {
+      field.setAttribute("inputmode", "none");
+    }
+  }
+  function setSystemKeyboard(field, enabled, targetKey) {
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const active = Boolean(enabled);
+    const key = targetKey || field.id || "graph";
+    field.dataset.systemKeyboard = active ? "true" : "false";
+    if (active) {
+      field.setAttribute("inputmode", "text");
+      field.focus({preventScroll: true});
+    } else {
+      if (isMobileKeypadMode(doc)) field.setAttribute("inputmode", "none");
+      else field.removeAttribute("inputmode");
+      doc.defaultView?.CaveqisPlatform?.hideKeyboard?.();
+    }
+    syncSystemKeyboardButtons(doc, key, active);
+  }
+  function deactivateSystemKeyboard(field, targetKey) {
+    if (!field) return;
+    const doc = field.ownerDocument;
+    const wasEnabled = field.dataset.systemKeyboard === "true";
+    if (wasEnabled) {
+      setSystemKeyboard(field, false, targetKey);
+    } else if (isMobileKeypadMode(doc) && field.dataset.virtualKeypad === "true") {
+      if (field.getAttribute("inputmode") !== "none") field.setAttribute("inputmode", "none");
+      syncSystemKeyboardButtons(doc, targetKey || field.id || "graph", false);
+    }
+  }
+  function focusVirtualInput(field) {
+    if (!field) return;
+    const doc = field.ownerDocument;
+    if (!isMobileKeypadMode(doc) || field.getAttribute("inputmode") === "none") {
+      field.focus({preventScroll: true});
+    }
+  }
+  const api = {
+    insertTemplate,
+    backspace,
+    installKeyPreviews,
+    isMobileKeypadMode,
+    configureVirtualInput,
+    setSystemKeyboard,
+    deactivateSystemKeyboard,
+    focusVirtualInput,
+  };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.mathInput = api;
 })(typeof window === "undefined" ? globalThis : window);
