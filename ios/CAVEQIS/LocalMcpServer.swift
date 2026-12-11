@@ -149,12 +149,21 @@ final class LocalMcpServer {
                 let method = String(first[0])
                 let path = String(first[1])
                 var headers: [String: String] = [:]
+                var duplicateSensitive = false
                 for line in lines.dropFirst() {
                     if let idx = line.firstIndex(of: ":") {
                         let key = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
                         let val = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                        if headers[key] != nil && ["host", "origin", "authorization", "content-length", "transfer-encoding", "content-type"].contains(key) {
+                            duplicateSensitive = true
+                        }
                         headers[key] = val
                     }
+                }
+                guard !duplicateSensitive, headers["transfer-encoding"] == nil else {
+                    timeout.cancel()
+                    self.replyRaw(status: "400 Bad Request", extra: "", on: connection)
+                    return
                 }
                 guard path == "/mcp" else {
                     timeout.cancel()
@@ -177,10 +186,22 @@ final class LocalMcpServer {
                     self.replyRaw(status: "405 Method Not Allowed", extra: "Allow: POST\r\n", on: connection)
                     return
                 }
-                let contentLength = Int(headers["content-length"] ?? "") ?? -1
-                guard contentLength >= 0 && contentLength <= 28672 else {
+                let contentType = (headers["content-type"] ?? "").split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+                guard contentType == "application/json" else {
                     timeout.cancel()
-                    self.replyRaw(status: contentLength > 28672 ? "413 Payload Too Large" : "400 Bad Request", extra: "", on: connection)
+                    self.replyRaw(status: "415 Unsupported Media Type", extra: "", on: connection)
+                    return
+                }
+                let rawLength = headers["content-length"] ?? ""
+                guard !rawLength.isEmpty, rawLength.count <= 7, rawLength.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let contentLength = Int(rawLength) else {
+                    timeout.cancel()
+                    self.replyRaw(status: "400 Bad Request", extra: "", on: connection)
+                    return
+                }
+                guard contentLength <= 28672 else {
+                    timeout.cancel()
+                    self.replyRaw(status: "413 Payload Too Large", extra: "", on: connection)
                     return
                 }
                 let receivedBody = current.count - bodyStart

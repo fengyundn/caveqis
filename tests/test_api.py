@@ -1,12 +1,14 @@
 """HTTP contract and real isolated-worker smoke checks."""
 import unittest
-from app import _compare_semver, _pick_release, app, visits
+from app import _compare_semver, _pick_release, app, update_cache, update_visits, visits
 
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.client=app.test_client()
         visits.clear()
+        update_visits.clear()
+        update_cache.clear()
 
     def calculate(self, **data):
         return self.client.post("/api/calculate", json=data)
@@ -61,6 +63,15 @@ class ApiTests(unittest.TestCase):
         ]
         self.assertEqual(_pick_release(releases, include_prerelease=False)["tag_name"], "v1.7.0")
         self.assertEqual(_pick_release(releases, include_prerelease=True)["tag_name"], "v1.8.0-beta.2")
+
+    def test_check_update_security_guards(self):
+        self.assertEqual(
+            self.client.get("/api/check-update", headers={"Sec-Fetch-Site": "cross-site"}).status_code,
+            403,
+        )
+        import collections, time
+        update_visits["127.0.0.1"] = collections.deque([time.monotonic()] * 12)
+        self.assertEqual(self.client.get("/api/check-update").status_code, 429)
 
 
 if __name__=="__main__":

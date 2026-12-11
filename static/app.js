@@ -1281,8 +1281,14 @@ async function checkForUpdates() {
       payload = await window.CaveqisPlatform.checkUpdate(options);
     } else {
       const url = includePrerelease ? "api/check-update?prerelease=1" : "api/check-update";
-      const response = await fetch(url);
-      payload = await response.json();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 16000);
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        payload = await response.json();
+      } finally {
+        clearTimeout(timer);
+      }
     }
     if (seq !== updateCheckSeq) return;
     if (!payload?.ok || !payload.latestVersion) throw new Error("unavailable");

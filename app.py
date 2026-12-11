@@ -34,6 +34,11 @@ SERVER_OPTIONS = {
 }
 visits = collections.OrderedDict()
 visits_lock = threading.Lock()
+update_visits = collections.OrderedDict()
+update_cache: dict[bool, tuple[float, dict]] = {}
+update_lock = threading.Lock()
+UPDATE_RATE_LIMIT = 12
+UPDATE_CACHE_TTL = 30.0
 
 
 def calculation_worker(req_reader, resp_writer):
@@ -413,8 +418,28 @@ def check_update():
     import urllib.request
     from urllib.parse import unquote, urlsplit
 
-    current_version = "1.7.0"
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return jsonify(ok=False, error="不接受跨站请求。"), 403
     include_prerelease = str(request.args.get("prerelease") or "").lower() in ("1", "true", "yes")
+    now = time.monotonic()
+    address = request.remote_addr or "unknown"
+    with update_lock:
+        cached = update_cache.get(include_prerelease)
+        if cached and now - cached[0] < UPDATE_CACHE_TTL:
+            return jsonify(cached[1])
+        history = update_visits.pop(address, collections.deque())
+        while history and history[0] < now - 60:
+            history.popleft()
+        allowed = len(history) < UPDATE_RATE_LIMIT
+        if allowed:
+            history.append(now)
+        update_visits[address] = history
+        while len(update_visits) > 2048:
+            update_visits.popitem(last=False)
+    if not allowed:
+        return jsonify(ok=False, error="检查更新过于频繁，请稍后再试。"), 429
+
+    current_version = "1.7.0"
     user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
@@ -442,26 +467,32 @@ def check_update():
         },
     )
     try:
-        with opener.open(req, timeout=8) as resp:
-            raw_payload = json.loads(resp.read(524288).decode("utf-8", errors="replace"))
+        with opener.open(req, timeout=6) as resp:
+            raw_bytes = resp.read(524289)
+            if len(raw_bytes) > 524288:
+                raise ValueError("Response too large")
+            raw_payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
         payload = _pick_release(raw_payload, include_prerelease)
         tag = str((payload or {}).get("tag_name") or "").strip()
         if tag:
             html_url = str(payload.get("html_url") or "")
             if not _is_allowed_repo_url(html_url):
                 html_url = "https://github.com/fengyundn/caveqis/releases"
-            return jsonify(
-                ok=True,
-                currentVersion=current_version,
-                latestVersion=tag.lstrip("vV"),
-                releaseTag=tag,
-                releaseName=str(payload.get("name") or tag),
-                releaseUrl=html_url,
-                assets=_release_asset_urls(tag, payload.get("assets")),
-                prerelease=bool(payload.get("prerelease")),
-                body=str(payload.get("body") or "")[:32768],
-                publishedAt=str(payload.get("published_at") or ""),
-            )
+            result = {
+                "ok": True,
+                "currentVersion": current_version,
+                "latestVersion": tag.lstrip("vV"),
+                "releaseTag": tag,
+                "releaseName": str(payload.get("name") or tag),
+                "releaseUrl": html_url,
+                "assets": _release_asset_urls(tag, payload.get("assets")),
+                "prerelease": bool(payload.get("prerelease")),
+                "body": str(payload.get("body") or "")[:32768],
+                "publishedAt": str(payload.get("published_at") or ""),
+            }
+            with update_lock:
+                update_cache[include_prerelease] = (time.monotonic(), result)
+            return jsonify(result)
     except Exception:
         pass
 
@@ -472,7 +503,7 @@ def check_update():
     )
     location = ""
     try:
-        with fallback_opener.open(fallback_req, timeout=8) as resp:
+        with fallback_opener.open(fallback_req, timeout=7) as resp:
             location = resp.geturl()
     except urllib.error.HTTPError as err:
         location = str(err.headers.get("Location") or "")
@@ -487,18 +518,21 @@ def check_update():
     tag = unquote(match.group(1)).strip()
     if not tag:
         return jsonify(ok=False, error="No release found"), 502
-    return jsonify(
-        ok=True,
-        currentVersion=current_version,
-        latestVersion=tag.lstrip("vV"),
-        releaseTag=tag,
-        releaseName=tag,
-        releaseUrl=location,
-        assets=_release_asset_urls(tag),
-        prerelease="-" in tag,
-        body="",
-        publishedAt="",
-    )
+    result = {
+        "ok": True,
+        "currentVersion": current_version,
+        "latestVersion": tag.lstrip("vV"),
+        "releaseTag": tag,
+        "releaseName": tag,
+        "releaseUrl": location,
+        "assets": _release_asset_urls(tag),
+        "prerelease": "-" in tag,
+        "body": "",
+        "publishedAt": "",
+    }
+    with update_lock:
+        update_cache[include_prerelease] = (time.monotonic(), result)
+    return jsonify(result)
 
 
 @app.post("/api/calculate")

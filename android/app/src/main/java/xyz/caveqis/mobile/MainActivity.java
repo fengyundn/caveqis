@@ -161,7 +161,7 @@ public final class MainActivity extends Activity {
             return false;
         }
         String path = uri.getPath();
-        if (path == null) return false;
+        if (path == null || path.contains("\\")) return false;
         for (String segment : path.split("/")) {
             if ("..".equals(segment)) return false;
         }
@@ -475,8 +475,8 @@ public final class MainActivity extends Activity {
             URL url = new URL(endpoint);
             conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/vnd.github+json");
             conn.setRequestProperty("User-Agent", "CAVEQIS/" + BuildConfig.VERSION_NAME);
@@ -546,8 +546,8 @@ public final class MainActivity extends Activity {
             URL url = new URL("https://github.com/fengyundn/caveqis/releases/latest");
             conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", "CAVEQIS/" + BuildConfig.VERSION_NAME);
             int code = conn.getResponseCode();

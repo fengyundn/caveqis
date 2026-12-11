@@ -374,20 +374,26 @@ if (!app.requestSingleInstanceLock()) {
     }
     const currentVersion = app.getVersion();
     const userAgent = `CAVEQIS/${currentVersion}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
     const apiUrl = allowPrerelease
       ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
       : "https://api.github.com/repos/fengyundn/caveqis/releases/latest";
+    const fetchWithTimeout = async (url, options, timeoutMs) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await updateSession.fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     try {
       try {
-        const response = await updateSession.fetch(apiUrl, {
+        const response = await fetchWithTimeout(apiUrl, {
           headers: {
             Accept: "application/vnd.github+json",
             "User-Agent": userAgent,
           },
-          signal: controller.signal,
-        });
+        }, 6500);
         if (response.ok) {
           let finalHost = "";
           try { finalHost = new URL(response.url).hostname; } catch { finalHost = ""; }
@@ -419,11 +425,10 @@ if (!app.requestSingleInstanceLock()) {
         }
       } catch { /* Fall through to GitHub release redirect fallback. */ }
 
-      const fallback = await updateSession.fetch("https://github.com/fengyundn/caveqis/releases/latest", {
+      const fallback = await fetchWithTimeout("https://github.com/fengyundn/caveqis/releases/latest", {
         headers: { "User-Agent": userAgent },
         redirect: "manual",
-        signal: controller.signal,
-      });
+      }, 7500);
       const candidate = fallback.headers.get("location") || fallback.url || "";
       const safeUrl = isAllowedRepoUrl(candidate);
       if (!safeUrl) return { ok: false };
@@ -447,8 +452,6 @@ if (!app.requestSingleInstanceLock()) {
       };
     } catch {
       return { ok: false };
-    } finally {
-      clearTimeout(timer);
     }
   });
   ipcMain.handle("caveqis:window-options", (event, behavior, language) => {

@@ -449,11 +449,12 @@ function renderGraphSliders() {
     const step = graphSliderStep(range);
     const playing = graphSliderAnimations.has(name);
     const playLabel = playing ? `${tr("暂停自动滑动")} ${name}` : `${tr("自动滑动参数")} ${name}`;
-    return `<div class="graph-slider" data-parameter="${name}">
-      <button type="button" class="graph-slider-play${playing ? " playing" : ""}" data-slider-play="${name}" aria-pressed="${playing}" aria-label="${escapeHTML(playLabel)}" title="${escapeHTML(playLabel)}">${playing ? "⏸" : "▶"}</button>
-      <label for="graph-slider-${name}">${name}</label>
-      <input type="range" id="graph-slider-${name}" min="${-range}" max="${range}" step="${step}" value="${value}">
-      <input type="number" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${tr("参数值")} ${name}">
+    const safeName = escapeHTML(name);
+    return `<div class="graph-slider" data-parameter="${safeName}">
+      <button type="button" class="graph-slider-play${playing ? " playing" : ""}" data-slider-play="${safeName}" aria-pressed="${playing}" aria-label="${escapeHTML(playLabel)}" title="${escapeHTML(playLabel)}">${playing ? "⏸" : "▶"}</button>
+      <label for="graph-slider-${safeName}">${safeName}</label>
+      <input type="range" id="graph-slider-${safeName}" min="${-range}" max="${range}" step="${step}" value="${value}">
+      <input type="number" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${escapeHTML(tr("参数值"))} ${safeName}">
     </div>`;
   }).join("");
 }

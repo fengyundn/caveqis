@@ -103,16 +103,20 @@ final class LocalAssetServer {
             return
         }
         var headers: [String: String] = [:]
+        var duplicateSensitive = false
         for line in lines.dropFirst() {
             if let idx = line.firstIndex(of: ":") {
                 let key = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
                 let val = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                if headers[key] != nil && (key == "host" || key == "origin") {
+                    duplicateSensitive = true
+                }
                 headers[key] = val
             }
         }
         let expectedHost = "127.0.0.1:\(self.port)"
         let expectedOrigin = "http://\(expectedHost)"
-        if headers["host"] != expectedHost {
+        if duplicateSensitive || headers["host"] != expectedHost {
             send(status: "403 Forbidden", mime: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), on: connection)
             return
         }

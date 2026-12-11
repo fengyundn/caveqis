@@ -169,7 +169,7 @@
         const timer = setTimeout(() => {
           pendingUpdates.delete(id);
           resolve({ ok: false });
-        }, 10000);
+        }, 16000);
         pendingUpdates.set(id, (payload) => {
           clearTimeout(timer);
           resolve(payload);

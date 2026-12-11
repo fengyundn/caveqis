@@ -620,9 +620,12 @@ def call_tool(params):
             "unknown": data.pop("unknown"),
             "matrices": data.pop("matrices"),
         }
+        encoded = json.dumps(payload_obj, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > MAX_REQUEST_BYTES:
+            raise ValueError
         data["category"] = "equations"
         data["operation"] = "equation_matrix"
-        data["matrixEquation"] = json.dumps(payload_obj, ensure_ascii=False)
+        data["matrixEquation"] = encoded
 
     if not valid_calculation(data):
         raise ValueError

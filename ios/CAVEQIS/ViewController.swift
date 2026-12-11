@@ -101,7 +101,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             return nil
         }
         let segments = comps.path.split(separator: "/", omittingEmptySubsequences: false)
-        if segments.contains("..") { return nil }
+        if segments.contains("..") || comps.path.contains("\\") { return nil }
         guard comps.path == "/fengyundn/caveqis" || comps.path.hasPrefix("/fengyundn/caveqis/") else {
             return nil
         }
@@ -220,6 +220,24 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
         }
     }
 
+    private final class StrictApiRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            if let url = request.url,
+               url.scheme?.lowercased() == "https",
+               url.host?.lowercased() == "api.github.com" {
+                completionHandler(request)
+            } else {
+                completionHandler(nil)
+            }
+        }
+    }
+
     private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
         func urlSession(
             _ session: URLSession,
@@ -298,11 +316,14 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             dispatchUpdate(id: id, json: "{\"ok\":false}")
             return
         }
-        var request = URLRequest(url: url, timeoutInterval: 8)
+        var request = URLRequest(url: url, timeoutInterval: 6)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("CAVEQIS/\(version)", forHTTPHeaderField: "User-Agent")
+        let delegate = StrictApiRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
 
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        session.dataTask(with: request) { [weak self] data, response, _ in
+            defer { session.finishTasksAndInvalidate() }
             guard let self else { return }
             if let http = response as? HTTPURLResponse,
                http.statusCode == 200,
@@ -363,7 +384,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             dispatchUpdate(id: id, json: "{\"ok\":false}")
             return
         }
-        var request = URLRequest(url: url, timeoutInterval: 8)
+        var request = URLRequest(url: url, timeoutInterval: 7)
         request.setValue("CAVEQIS/\(version)", forHTTPHeaderField: "User-Agent")
         let delegate = NoRedirectDelegate()
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
