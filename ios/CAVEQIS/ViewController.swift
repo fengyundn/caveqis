@@ -161,6 +161,10 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
                 appDarkOverride = dark
                 applyBackgroundTheme()
             }
+        case "hideKeyboard":
+            DispatchQueue.main.async { [weak self] in
+                self?.webView.endEditing(true)
+            }
         case "openExternal":
             if let raw = body["url"] as? String,
                let url = Self.allowedRepoURL(raw) {
@@ -168,7 +172,8 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             }
         case "checkUpdate":
             let id = body["id"] as? Int ?? 0
-            checkForUpdates(id: id)
+            let includePrerelease = body["prerelease"] as? Bool ?? false
+            checkForUpdates(id: id, includePrerelease: includePrerelease)
         case "configureMcp":
             let id = body["id"] as? Int ?? 0
             let enabled = body["enabled"] as? Bool ?? false
@@ -247,9 +252,49 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
         return defaultIosDownloadUrl(tag: tag)
     }
 
-    private func checkForUpdates(id: Int) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
-        guard let url = URL(string: "https://api.github.com/repos/fengyundn/caveqis/releases/latest") else {
+    private static func compareSemver(_ a: String, _ b: String) -> Int {
+        func parse(_ raw: String) -> ([Int], [String]) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stripped = (trimmed.hasPrefix("v") || trimmed.hasPrefix("V")) ? String(trimmed.dropFirst()) : trimmed
+            let withoutBuild = stripped.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? stripped
+            let parts = withoutBuild.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            var core = String(parts[0]).split(separator: ".").map { part -> Int in
+                let digits = part.filter(\.isNumber)
+                return Int(digits) ?? 0
+            }
+            while core.count < 3 { core.append(0) }
+            let pre = parts.count > 1 ? String(parts[1]).split(separator: ".").map(String.init) : []
+            return (core, pre)
+        }
+        let (coreA, preA) = parse(a)
+        let (coreB, preB) = parse(b)
+        for i in 0..<max(coreA.count, coreB.count) {
+            let va = i < coreA.count ? coreA[i] : 0
+            let vb = i < coreB.count ? coreB[i] : 0
+            if va != vb { return va > vb ? 1 : -1 }
+        }
+        if preA.isEmpty && preB.isEmpty { return 0 }
+        if preA.isEmpty { return 1 }
+        if preB.isEmpty { return -1 }
+        for i in 0..<max(preA.count, preB.count) {
+            if i >= preA.count { return -1 }
+            if i >= preB.count { return 1 }
+            let la = preA[i], rb = preB[i]
+            if la == rb { continue }
+            let na = Int(la), nb = Int(rb)
+            if let na, let nb { return na > nb ? 1 : -1 }
+            if (na != nil) != (nb != nil) { return na != nil ? -1 : 1 }
+            return la > rb ? 1 : -1
+        }
+        return 0
+    }
+
+    private func checkForUpdates(id: Int, includePrerelease: Bool) {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
+        let endpoint = includePrerelease
+            ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
+            : "https://api.github.com/repos/fengyundn/caveqis/releases/latest"
+        guard let url = URL(string: endpoint) else {
             dispatchUpdate(id: id, json: "{\"ok\":false}")
             return
         }
@@ -264,28 +309,49 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
                http.url?.scheme?.lowercased() == "https",
                http.url?.host?.lowercased() == "api.github.com",
                let data,
-               data.count <= 131072,
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let tag = (obj["tag_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !tag.isEmpty {
-                let rawHtmlUrl = obj["html_url"] as? String ?? ""
-                let htmlUrl = Self.allowedRepoURL(rawHtmlUrl)?.absoluteString ?? "https://github.com/fengyundn/caveqis/releases"
-                let latest = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
-                let result: [String: Any] = [
-                    "ok": true,
-                    "currentVersion": version,
-                    "latestVersion": latest,
-                    "releaseTag": tag,
-                    "releaseName": (obj["name"] as? String) ?? tag,
-                    "releaseUrl": htmlUrl,
-                    "downloadUrl": Self.matchIosDownloadUrl(release: obj, tag: tag),
-                    "platform": "ios",
-                    "publishedAt": (obj["published_at"] as? String) ?? "",
-                ]
-                if let encoded = try? JSONSerialization.data(withJSONObject: result),
-                   let json = String(data: encoded, encoding: .utf8) {
-                    self.dispatchUpdate(id: id, json: json)
-                    return
+               data.count <= 524288,
+               let rawObj = try? JSONSerialization.jsonObject(with: data) {
+                var selected: [String: Any]?
+                if includePrerelease, let list = rawObj as? [[String: Any]] {
+                    var bestTag = ""
+                    for item in list {
+                        if (item["draft"] as? Bool) == true { continue }
+                        let candidateTag = (item["tag_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if candidateTag.isEmpty { continue }
+                        if selected == nil || Self.compareSemver(candidateTag, bestTag) > 0 {
+                            selected = item
+                            bestTag = candidateTag
+                        }
+                    }
+                } else if let obj = rawObj as? [String: Any] {
+                    selected = obj
+                }
+                if let obj = selected,
+                   let tag = (obj["tag_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !tag.isEmpty {
+                    let rawHtmlUrl = obj["html_url"] as? String ?? ""
+                    let htmlUrl = Self.allowedRepoURL(rawHtmlUrl)?.absoluteString ?? "https://github.com/fengyundn/caveqis/releases"
+                    let latest = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+                    let rawBody = (obj["body"] as? String) ?? ""
+                    let body = rawBody.count > 32768 ? String(rawBody.prefix(32768)) : rawBody
+                    let result: [String: Any] = [
+                        "ok": true,
+                        "currentVersion": version,
+                        "latestVersion": latest,
+                        "releaseTag": tag,
+                        "releaseName": (obj["name"] as? String) ?? tag,
+                        "releaseUrl": htmlUrl,
+                        "downloadUrl": Self.matchIosDownloadUrl(release: obj, tag: tag),
+                        "platform": "ios",
+                        "prerelease": (obj["prerelease"] as? Bool) ?? false,
+                        "body": body,
+                        "publishedAt": (obj["published_at"] as? String) ?? "",
+                    ]
+                    if let encoded = try? JSONSerialization.data(withJSONObject: result),
+                       let json = String(data: encoded, encoding: .utf8) {
+                        self.dispatchUpdate(id: id, json: json)
+                        return
+                    }
                 }
             }
             self.checkForUpdatesFallback(id: id, version: version)
@@ -328,6 +394,8 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
                 "releaseUrl": safeUrl.absoluteString,
                 "downloadUrl": Self.defaultIosDownloadUrl(tag: tag),
                 "platform": "ios",
+                "prerelease": tag.contains("-"),
+                "body": "",
                 "publishedAt": "",
             ]
             if let encoded = try? JSONSerialization.data(withJSONObject: result),

@@ -23,6 +23,7 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.view.WindowInsets;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -254,6 +255,14 @@ public final class MainActivity extends Activity {
             main.post(() -> applyBarTheme(dark));
         }
 
+        @JavascriptInterface public void hideKeyboard() {
+            main.post(() -> {
+                if (web == null) return;
+                InputMethodManager imm = getSystemService(InputMethodManager.class);
+                if (imm != null) imm.hideSoftInputFromWindow(web.getWindowToken(), 0);
+            });
+        }
+
         @JavascriptInterface public void configureMcp(int id, boolean enabled) {
             main.post(() -> {
                 if (enabled) {
@@ -286,8 +295,12 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void checkUpdate(int id) {
+            checkUpdateWithOptions(id, false);
+        }
+
+        @JavascriptInterface public void checkUpdateWithOptions(int id, boolean includePrerelease) {
             new Thread(() -> {
-                String payload = fetchLatestReleaseJson();
+                String payload = fetchLatestReleaseJson(includePrerelease);
                 main.post(() -> dispatchUpdateResult(id, payload));
             }, "caveqis-update-check").start();
         }
@@ -373,8 +386,58 @@ public final class MainActivity extends Activity {
             + JSONObject.quote(result) + ")", null);
     }
 
-    private static String fetchLatestReleaseJson() {
-        String apiPayload = fetchLatestReleaseFromApi();
+    private static int compareSemver(String a, String b) {
+        String cleanA = a == null ? "" : a.trim().replaceFirst("^[vV]", "").split("\\+", 2)[0];
+        String cleanB = b == null ? "" : b.trim().replaceFirst("^[vV]", "").split("\\+", 2)[0];
+        int dashA = cleanA.indexOf('-');
+        int dashB = cleanB.indexOf('-');
+        String[] coreA = (dashA >= 0 ? cleanA.substring(0, dashA) : cleanA).split("\\.");
+        String[] coreB = (dashB >= 0 ? cleanB.substring(0, dashB) : cleanB).split("\\.");
+        int coreLen = Math.max(Math.max(coreA.length, coreB.length), 3);
+        for (int i = 0; i < coreLen; i++) {
+            int va = i < coreA.length ? parseIntSafe(coreA[i]) : 0;
+            int vb = i < coreB.length ? parseIntSafe(coreB[i]) : 0;
+            if (va != vb) return va > vb ? 1 : -1;
+        }
+        String preStrA = dashA >= 0 ? cleanA.substring(dashA + 1) : "";
+        String preStrB = dashB >= 0 ? cleanB.substring(dashB + 1) : "";
+        if (preStrA.isEmpty() && preStrB.isEmpty()) return 0;
+        if (preStrA.isEmpty()) return 1;
+        if (preStrB.isEmpty()) return -1;
+        String[] preA = preStrA.split("\\.");
+        String[] preB = preStrB.split("\\.");
+        int preLen = Math.max(preA.length, preB.length);
+        for (int i = 0; i < preLen; i++) {
+            if (i >= preA.length) return -1;
+            if (i >= preB.length) return 1;
+            String la = preA[i];
+            String rb = preB[i];
+            if (la.equals(rb)) continue;
+            boolean numA = la.matches("\\d+");
+            boolean numB = rb.matches("\\d+");
+            if (numA && numB) {
+                int na = parseIntSafe(la);
+                int nb = parseIntSafe(rb);
+                if (na != nb) return na > nb ? 1 : -1;
+            } else if (numA != numB) {
+                return numA ? -1 : 1;
+            } else {
+                int cmp = la.compareTo(rb);
+                if (cmp != 0) return cmp > 0 ? 1 : -1;
+            }
+        }
+        return 0;
+    }
+
+    private static int parseIntSafe(String part) {
+        if (part == null) return 0;
+        String digits = part.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return 0;
+        try { return Integer.parseInt(digits); } catch (NumberFormatException ignored) { return 0; }
+    }
+
+    private static String fetchLatestReleaseJson(boolean includePrerelease) {
+        String apiPayload = fetchLatestReleaseFromApi(includePrerelease);
         if (apiPayload != null) return apiPayload;
         String redirectPayload = fetchLatestReleaseFromRedirect();
         return redirectPayload != null ? redirectPayload : "{\"ok\":false}";
@@ -403,10 +466,13 @@ public final class MainActivity extends Activity {
         return defaultAndroidDownloadUrl(tag);
     }
 
-    private static String fetchLatestReleaseFromApi() {
+    private static String fetchLatestReleaseFromApi(boolean includePrerelease) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("https://api.github.com/repos/fengyundn/caveqis/releases/latest");
+            String endpoint = includePrerelease
+                ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
+                : "https://api.github.com/repos/fengyundn/caveqis/releases/latest";
+            URL url = new URL(endpoint);
             conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(8000);
@@ -422,18 +488,38 @@ public final class MainActivity extends Activity {
                 byte[] buffer = new byte[4096];
                 int read;
                 int total = 0;
-                while ((read = in.read(buffer)) != -1 && total < 131072) {
+                while ((read = in.read(buffer)) != -1 && total < 524288) {
                     out.write(buffer, 0, read);
                     total += read;
                 }
             }
-            JSONObject release = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            String rawText = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            JSONObject release = null;
+            if (includePrerelease) {
+                JSONArray list = new JSONArray(rawText);
+                String bestTag = "";
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject candidate = list.optJSONObject(i);
+                    if (candidate == null || candidate.optBoolean("draft", false)) continue;
+                    String candidateTag = candidate.optString("tag_name", "").trim();
+                    if (candidateTag.isEmpty()) continue;
+                    if (release == null || compareSemver(candidateTag, bestTag) > 0) {
+                        release = candidate;
+                        bestTag = candidateTag;
+                    }
+                }
+            } else {
+                release = new JSONObject(rawText);
+            }
+            if (release == null) return null;
             String tag = release.optString("tag_name", "").trim();
             if (tag.isEmpty()) return null;
             String htmlUrl = release.optString("html_url", "");
             if (!isAllowedRepoUrl(htmlUrl)) {
                 htmlUrl = "https://github.com/fengyundn/caveqis/releases";
             }
+            String body = release.optString("body", "");
+            if (body.length() > 32768) body = body.substring(0, 32768);
             JSONObject result = new JSONObject();
             result.put("ok", true);
             result.put("currentVersion", BuildConfig.VERSION_NAME);
@@ -443,6 +529,8 @@ public final class MainActivity extends Activity {
             result.put("releaseUrl", htmlUrl);
             result.put("downloadUrl", matchAndroidDownloadUrl(release, tag));
             result.put("platform", "android");
+            result.put("prerelease", release.optBoolean("prerelease", false));
+            result.put("body", body);
             result.put("publishedAt", release.optString("published_at", ""));
             return result.toString();
         } catch (Exception ignored) {
@@ -484,6 +572,8 @@ public final class MainActivity extends Activity {
             result.put("releaseUrl", location);
             result.put("downloadUrl", defaultAndroidDownloadUrl(tag));
             result.put("platform", "android");
+            result.put("prerelease", tag.contains("-"));
+            result.put("body", "");
             result.put("publishedAt", "");
             return result.toString();
         } catch (Exception ignored) {

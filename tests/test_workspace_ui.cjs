@@ -849,25 +849,36 @@ test("macOS and iOS keep the coordinate plane and parameter sliders visible toge
   } finally {dom.window.close();}
 });
 
-test("sidebar check for updates auto-checks with GitHub version badges, direct platform download, and about dialogs work",async()=>{
+test("sidebar check for updates auto-checks with GitHub version badges, Pre-Release toggle, V2rayNG-style modal, and about dialogs work",async()=>{
   const opened = [];
+  const checkArgs = [];
   const app=workspace({desktop:true,userAgent:"Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1"});
   try {
     app.window.CaveqisDesktop.openExternal = async url => opened.push(url);
-    app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.6.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
-      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0"
-    });
+    app.window.CaveqisDesktop.checkUpdate = async (opts) => {
+      checkArgs.push(opts);
+      return opts?.prerelease
+        ? {
+            ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0-beta.1", releaseTag:"v1.8.0-beta.1",
+            releaseName:"CAVEQIS 1.8.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0-beta.1",
+            prerelease:true, body:"### Highlights\n- Faster warmup\n- <script>alert(1)</script> safe text"
+          }
+        : {
+            ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0", releaseTag:"v1.8.0",
+            releaseName:"CAVEQIS 1.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0",
+            prerelease:false, body:"### What's New\n- Item A\n- Item B"
+          };
+    };
     assert.equal(app.$(".submit-row .keyboard-hint").hidden, false);
     const sidebarVersion = app.$("#sidebar-version-github");
     assert.ok(sidebarVersion);
     assert.ok(sidebarVersion.querySelector("svg.github-icon"));
-    assert.equal(app.$("#sidebar-bottom-version").textContent, "v1.6.0");
+    assert.equal(app.$("#sidebar-bottom-version").textContent, "v1.7.0");
     sidebarVersion.click();
     assert.equal(opened.at(-1), "https://github.com/fengyundn/caveqis");
 
     const updateBtn = app.$("#check-update-sidebar");
-    assert.match(updateBtn.textContent,/v1\.6\.0/);
+    assert.match(updateBtn.textContent,/v1\.7\.0/);
     const updateDialog = app.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
     updateDialog.close = () => { updateDialog.open = false; };
@@ -876,23 +887,44 @@ test("sidebar check for updates auto-checks with GitHub version badges, direct p
     updateBtn.click();
     assert.equal(updateDialog.open,true);
     await new Promise(resolve=>setImmediate(resolve));
-    assert.match(app.$("#update-status-text").textContent,/1\.7\.0/);
-    assert.equal(app.$("#update-status-card").querySelector("svg.github-icon"), null);
-    assert.equal(app.$("#update-download-latest").hidden,false);
+    assert.equal(checkArgs.at(-1).prerelease, false);
+    assert.match(app.$("#update-title").textContent,/New version found: v1\.8\.0/);
+    assert.match(app.$("#update-mode-subtitle").textContent,/Local update/);
+    assert.equal(app.$("#update-notes-panel").hidden, false);
+    assert.match(app.$("#update-notes-content").textContent,/Item A/);
+    assert.equal(app.$("#update-cancel").hidden, false);
+    assert.equal(app.$("#update-download-latest").hidden, false);
     app.$("#update-download-latest").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-Setup-1.7.0-win-x64.exe");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v1.8.0/CAVEQIS-Setup-1.8.0-win-x64.exe");
     assert.equal(app.$("#update-open-release").hidden,false);
     app.$("#update-open-release").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0");
+
+    // Enable Pre-Release, close dialog, reopen dialog -> checks pre-releases and sanitizes Markdown notes.
+    const preToggle = app.$("#update-prerelease");
+    assert.equal(preToggle.checked, false);
+    preToggle.checked = true;
+    preToggle.dispatchEvent(new app.window.Event("change", {bubbles:true}));
+    assert.equal(JSON.parse(app.window.localStorage.getItem("caveqis-check-prerelease")), true);
+    app.$("#update-cancel").click();
+    assert.equal(updateDialog.open, false);
+    updateBtn.click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(checkArgs.at(-1).prerelease, true);
+    assert.match(app.$("#update-title").textContent,/1\.8\.0-beta\.1/);
+    assert.equal(app.$("#update-prerelease-badge").hidden, false);
+    assert.equal(app.$("#update-notes-content").querySelector("script"), null);
+    assert.match(app.$("#update-notes-content").textContent, /<script>alert\(1\)<\/script>/);
 
     app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.6.0", latestVersion:"1.6.0", releaseTag:"v1.6.0",
-      releaseName:"CAVEQIS 1.6.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.6.0"
+      ok:true, currentVersion:"1.7.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
+      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0",
+      prerelease:false, body:""
     });
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(app.$("#update-download-latest").hidden,true);
-    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v1.6.0");
+    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v1.7.0");
 
     const aboutDialog = app.$("#about-dialog");
     aboutDialog.showModal = () => { aboutDialog.open = true; };
@@ -918,8 +950,9 @@ test("sidebar check for updates auto-checks with GitHub version badges, direct p
   try {
     android.window.CaveqisPlatform.openExternal = url => androidOpened.push(url);
     android.window.CaveqisPlatform.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.6.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
-      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0"
+      ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0", releaseTag:"v1.8.0",
+      releaseName:"CAVEQIS 1.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0",
+      prerelease:false, body:"- Android update notes"
     });
     const updateDialog = android.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
@@ -927,8 +960,65 @@ test("sidebar check for updates auto-checks with GitHub version badges, direct p
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(android.$("#update-download-latest").hidden, false);
     android.$("#update-download-latest").click();
-    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-android.apk");
+    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v1.8.0/CAVEQIS-1.8.0-android.apk");
   } finally {android.close();}
+});
+
+test("mobile keypad prevents double input before focusing input, defaults to inputmode none, and toggles system keyboard",()=>{
+  let hideCalls = 0;
+  const android = workspace({android:true});
+  try {
+    android.window.CaveqisNative.hideKeyboard = () => { hideCalls++; };
+    const expr = android.$("#expression");
+    assert.equal(expr.getAttribute("inputmode"), "none");
+    // Tap keypad '1' without ever tapping #expression first.
+    const key1 = android.$('[data-for="expression"] .mobile-digit-strip button[data-insert="1"]');
+    key1.dispatchEvent(new android.window.PointerEvent("pointerdown",{bubbles:true,button:0,pointerId:1,pointerType:"touch",isPrimary:true}));
+    key1.dispatchEvent(new android.window.PointerEvent("pointerup",{bubbles:true,pointerId:1,pointerType:"touch"}));
+    assert.equal(expr.value, "1");
+
+    // Toggle system keyboard ON -> switches inputmode to text; tapping a math key switches back to none & hides OS keyboard.
+    const sysToggle = android.$('[data-system-keyboard="expression"]');
+    assert.ok(sysToggle);
+    sysToggle.click();
+    assert.equal(expr.getAttribute("inputmode"), "text");
+    assert.equal(sysToggle.getAttribute("aria-pressed"), "true");
+    android.$('[data-for="expression"] .keypad button[data-insert="+"]').click();
+    assert.equal(expr.value, "1+");
+    assert.equal(expr.getAttribute("inputmode"), "none");
+    assert.equal(sysToggle.getAttribute("aria-pressed"), "false");
+    assert.ok(hideCalls >= 1);
+  } finally {android.close();}
+});
+
+test("graph parameter sliders support Desmos-style auto-play bounce and auto-pause cleanly",async()=>{
+  const app = workspace({hash:"#graph"});
+  try {
+    const library = app.$("#graph-library");
+    library.showModal = () => { library.open = true; };
+    library.close = () => { library.open = false; };
+    app.$("#graph-examples").click();
+    app.$('[data-graph-example="sliders"]').click();
+    const playBtn = app.$('[data-slider-play="a"]');
+    const rangeInput = app.$('[data-parameter="a"] input[type="range"]');
+    assert.ok(playBtn);
+    assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+    const initial = Number(rangeInput.value);
+    playBtn.click();
+    assert.equal(playBtn.getAttribute("aria-pressed"), "true");
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const moved = Number(rangeInput.value);
+    assert.notEqual(moved, initial);
+    // Manual drag pauses auto-play.
+    rangeInput.value = "3";
+    rangeInput.dispatchEvent(new app.window.Event("input", {bubbles:true}));
+    assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+    // Play again and leave Graphing page -> auto-pauses cleanly.
+    playBtn.click();
+    assert.equal(playBtn.getAttribute("aria-pressed"), "true");
+    app.$('[data-category="calculate"]').click();
+    assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+  } finally {app.close();}
 });
 
 test("mobile digit strip, collapsed graph keyboard, slider step precision, theme bar sync, and reduce transparency work",()=>{

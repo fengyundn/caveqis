@@ -131,6 +131,60 @@ function matchAssetDownloadUrl(assets, platform, tag) {
   return defaultDownloadUrl(platform, tag);
 }
 
+function compareSemver(a, b) {
+  const parse = (version) => {
+    const cleaned = String(version || "").trim().replace(/^v/i, "").split("+")[0];
+    const dash = cleaned.indexOf("-");
+    const coreStr = dash >= 0 ? cleaned.slice(0, dash) : cleaned;
+    const preStr = dash >= 0 ? cleaned.slice(dash + 1) : "";
+    const core = coreStr.split(".").map((part) => Number.parseInt(part, 10) || 0);
+    while (core.length < 3) core.push(0);
+    const pre = preStr ? preStr.split(".").filter(Boolean) : [];
+    return { core, pre };
+  };
+  const left = parse(a);
+  const right = parse(b);
+  const coreLen = Math.max(left.core.length, right.core.length);
+  for (let i = 0; i < coreLen; i++) {
+    const diff = (left.core[i] || 0) - (right.core[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  if (!left.pre.length && !right.pre.length) return 0;
+  if (!left.pre.length) return 1;
+  if (!right.pre.length) return -1;
+  const preLen = Math.max(left.pre.length, right.pre.length);
+  for (let i = 0; i < preLen; i++) {
+    if (i >= left.pre.length) return -1;
+    if (i >= right.pre.length) return 1;
+    const l = left.pre[i];
+    const r = right.pre[i];
+    if (l === r) continue;
+    const lNum = /^\d+$/.test(l);
+    const rNum = /^\d+$/.test(r);
+    if (lNum && rNum) return Number(l) > Number(r) ? 1 : -1;
+    if (lNum !== rNum) return lNum ? -1 : 1;
+    return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+function pickRelease(payload, includePrerelease) {
+  if (!Array.isArray(payload)) return payload && typeof payload === "object" ? payload : null;
+  let best = null;
+  let bestTag = "";
+  for (const item of payload) {
+    if (!item || typeof item !== "object" || item.draft) continue;
+    if (!includePrerelease && item.prerelease) continue;
+    const tag = String(item.tag_name || "").trim();
+    if (!tag) continue;
+    if (!best || compareSemver(tag, bestTag) > 0) {
+      best = item;
+      bestTag = tag;
+    }
+  }
+  return best;
+}
+
 function isAllowedRepoUrl(rawUrl) {
   if (typeof rawUrl !== "string") return null;
   let parsed, decodedPath;
@@ -301,10 +355,11 @@ if (!app.requestSingleInstanceLock()) {
     await shell.openExternal(safeUrl);
     return true;
   });
-  ipcMain.handle("caveqis:check-update", async (event) => {
+  ipcMain.handle("caveqis:check-update", async (event, includePrerelease = false) => {
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
       return { ok: false };
     }
+    const allowPrerelease = Boolean(includePrerelease);
     if (!updateSession) {
       updateSession = session.fromPartition("caveqis-update", { cache: false });
       updateSession.webRequest.onBeforeRequest((details, callback) => {
@@ -321,9 +376,12 @@ if (!app.requestSingleInstanceLock()) {
     const userAgent = `CAVEQIS/${currentVersion}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
+    const apiUrl = allowPrerelease
+      ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
+      : "https://api.github.com/repos/fengyundn/caveqis/releases/latest";
     try {
       try {
-        const response = await updateSession.fetch("https://api.github.com/repos/fengyundn/caveqis/releases/latest", {
+        const response = await updateSession.fetch(apiUrl, {
           headers: {
             Accept: "application/vnd.github+json",
             "User-Agent": userAgent,
@@ -335,8 +393,8 @@ if (!app.requestSingleInstanceLock()) {
           try { finalHost = new URL(response.url).hostname; } catch { finalHost = ""; }
           if (!finalHost || finalHost === "api.github.com") {
             const text = await response.text();
-            if (text.length <= 131072) {
-              const data = JSON.parse(text);
+            if (text.length <= 524288) {
+              const data = pickRelease(JSON.parse(text), allowPrerelease);
               const tag = String(data?.tag_name || "").trim();
               if (tag) {
                 const platform = desktopPlatformKey();
@@ -351,6 +409,8 @@ if (!app.requestSingleInstanceLock()) {
                   releaseUrl: htmlUrl,
                   downloadUrl,
                   platform,
+                  prerelease: Boolean(data?.prerelease),
+                  body: String(data?.body || "").slice(0, 32768),
                   publishedAt: String(data?.published_at || ""),
                 };
               }
@@ -381,6 +441,8 @@ if (!app.requestSingleInstanceLock()) {
         releaseUrl: safeUrl,
         downloadUrl: defaultDownloadUrl(platform, tag),
         platform,
+        prerelease: tag.includes("-"),
+        body: "",
         publishedAt: "",
       };
     } catch {

@@ -14,6 +14,28 @@ class _DeadlineExceeded(BaseException):
     """Escape a calculation's broad error handler when its deadline expires."""
 
 
+def clear_sympy_cache():
+    """Clear SymPy's internal memoization cache to bound long-lived worker memory."""
+    try:
+        from sympy.core.cache import clear_cache
+        clear_cache()
+    except Exception:
+        pass
+
+
+def warmup_engine():
+    """Pre-import SymPy and prime the parser/evaluator so the first calculation is fast."""
+    from engine import compute
+
+    try:
+        compute({"category": "calculate", "operation": "evaluate", "expression": "1+1"})
+    except Exception:
+        pass
+    finally:
+        clear_sympy_cache()
+    return True
+
+
 def compute_result(data):
     from engine import InputError, compute
 
@@ -58,6 +80,7 @@ def compute_bounded(data, seconds=12):
         return {"ok": False, "error": "计算超过 12 秒已停止，请减小问题规模或简化表达式。"}
     finally:
         sys.settrace(previous)
+        clear_sympy_cache()
         _mobile_engine.release()
 
 

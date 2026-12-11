@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.6.0";
+const APP_VERSION = "1.7.0";
 const REPO_URL = "https://github.com/fengyundn/caveqis";
 const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
 const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
@@ -184,7 +184,10 @@ function keypad(target, kind="math", compact=false) {
   const options = kind === "math" ? `<details class="more-math"><summary>${tr("更多函数与符号")}</summary><div class="keypad">${buttons(more)}</div></details>` : "";
   const hasOperators = target === "expression" || category === "determinant" && ["matrixA","matrixB"].includes(target);
   const mobileDigits = kind === "math" ? `<div class="mobile-digit-strip" role="group" aria-label="${tr("数字键盘")}">${buttons(compactDigits)}</div>` : "";
-  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div>`;
+  const sysKbdBtn = mathInput.isMobileKeypadMode(document)
+    ? `<div class="mobile-kbd-bar"><button type="button" class="mobile-kbd-toggle" data-system-keyboard="${target}" aria-pressed="false" title="${tr("切换系统键盘")}"><span aria-hidden="true">⌨</span><span>${tr("系统键盘")}</span></button></div>`
+    : "";
+  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${sysKbdBtn}${options}</div>`;
 }
 function operatorTemplates() {
   const d=drafts[category];
@@ -222,6 +225,7 @@ function installKeypads(root = $("#tool-fields")) {
     if (field.name === "variables") {
       kind = ["integral","analysis","series"].includes(category) || (category==="derivative" && drafts[category].operation==="differentiate") ? "symbol" : "variables";
     }
+    mathInput.configureVirtualInput(field);
     const markup = keypad(field.id,kind,["lower","upper","point","scalar","guesses"].includes(field.id));
     field.insertAdjacentHTML("afterend", field.dataset.matrixFactor
       ? `<details class="matrix-factor-keys"><summary>${tr("输入按钮")}</summary>${markup}</details>` : markup);
@@ -453,6 +457,7 @@ function renderHeading() {
 }
 function switchCategory(next, save=true) {
   if (!Object.hasOwn(tools,next)) return;
+  if (typeof stopAllGraphSliderAnimations === "function") stopAllGraphSliderAnimations(true);
   if (save && !utilityPage) collect();
   utilityPage = null;
   category = next;
@@ -470,6 +475,7 @@ function navigate(next, save=true) {
     switchCategory(next,save);
     return;
   }
+  if (next !== "graph" && typeof stopAllGraphSliderAnimations === "function") stopAllGraphSliderAnimations(true);
   if (save && !utilityPage) collect();
   utilityPage = next;
   revision++;
@@ -645,12 +651,25 @@ document.addEventListener("click",event=>{
   }
   const angleButton = event.target.closest("[data-angle]");
   if (angleButton) { collect(); drafts[category].angle=angleButton.dataset.angle; renderFields(); }
+  const sysKbdButton = event.target.closest("[data-system-keyboard]");
+  if (sysKbdButton) {
+    const targetKey = sysKbdButton.dataset.systemKeyboard;
+    const target = targetKey === "graph"
+      ? document.querySelector("#graph-rows .is-active .graph-formula") || document.querySelector("#graph-rows .graph-formula")
+      : document.getElementById(targetKey);
+    if (target) {
+      const nextEnabled = target.dataset.systemKeyboard !== "true";
+      mathInput.setSystemKeyboard(target, nextEnabled, targetKey);
+    }
+    return;
+  }
   const keyButton = event.target.closest("[data-insert]");
   const editButton = event.target.closest("[data-edit]");
   if (keyButton || editButton) {
     const button = keyButton || editButton;
     let target = document.getElementById(button.dataset.target);
     if (!target) return;
+    mathInput.deactivateSystemKeyboard(target, target.id);
     let start = target.selectionStart, end = target.selectionEnd;
     let template=keyButton?.dataset.insert;
     if (button.dataset.formula==="true") {
@@ -669,7 +688,7 @@ document.addEventListener("click",event=>{
       target=document.getElementById(button.dataset.target);
     }
     target.value = next.value;
-    if (!document.documentElement.classList.contains("mobile-app")) target.focus({preventScroll:true});
+    mathInput.focusVirtualInput(target);
     target.setSelectionRange(next.start,next.end);
     target.dispatchEvent(new Event("input",{bubbles:true}));
   }
@@ -734,6 +753,13 @@ document.addEventListener("click",event=>{
     switchCategory(entry.category,false);
     renderResult(entry.result); toast("已恢复输入与计算结果");
   }
+});
+document.addEventListener("focusout", event => {
+  const field = event.target;
+  if (!field?.matches?.('[data-virtual-keypad="true"][data-system-keyboard="true"]')) return;
+  if (event.relatedTarget?.closest?.("[data-system-keyboard]")) return;
+  const targetKey = field.classList.contains("graph-formula") ? "graph" : field.id;
+  mathInput.deactivateSystemKeyboard(field, targetKey);
 });
 $("#history-search")?.addEventListener("input", renderHistory);
 $("#reset-form").addEventListener("click",()=>{
@@ -803,21 +829,47 @@ function openExternalUrl(url) {
 }
 
 function compareSemver(a, b) {
-  const parse = version => String(version || "").replace(/^v/i, "").split(".").map(part => Number.parseInt(part, 10) || 0);
+  const parse = version => {
+    const cleaned = String(version || "").trim().replace(/^v/i, "").split("+")[0];
+    const dash = cleaned.indexOf("-");
+    const coreStr = dash >= 0 ? cleaned.slice(0, dash) : cleaned;
+    const preStr = dash >= 0 ? cleaned.slice(dash + 1) : "";
+    const core = coreStr.split(".").map(part => Number.parseInt(part, 10) || 0);
+    while (core.length < 3) core.push(0);
+    const pre = preStr ? preStr.split(".").filter(Boolean) : [];
+    return { core, pre };
+  };
   const left = parse(a), right = parse(b);
-  const length = Math.max(left.length, right.length, 3);
-  for (let i = 0; i < length; i++) {
-    const diff = (left[i] || 0) - (right[i] || 0);
-    if (diff !== 0) return diff;
+  const coreLen = Math.max(left.core.length, right.core.length);
+  for (let i = 0; i < coreLen; i++) {
+    const diff = (left.core[i] || 0) - (right.core[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  if (!left.pre.length && !right.pre.length) return 0;
+  if (!left.pre.length) return 1;
+  if (!right.pre.length) return -1;
+  const preLen = Math.max(left.pre.length, right.pre.length);
+  for (let i = 0; i < preLen; i++) {
+    if (i >= left.pre.length) return -1;
+    if (i >= right.pre.length) return 1;
+    const l = left.pre[i], r = right.pre[i];
+    if (l === r) continue;
+    const lNum = /^\d+$/.test(l), rNum = /^\d+$/.test(r);
+    if (lNum && rNum) return Number(l) > Number(r) ? 1 : -1;
+    if (lNum !== rNum) return lNum ? -1 : 1;
+    return l > r ? 1 : -1;
   }
   return 0;
 }
 
 const updateDialog = $("#update-dialog");
 const aboutDialog = $("#about-dialog");
+const updatePrereleaseToggle = $("#update-prerelease");
 let latestReleaseUrl = RELEASES_URL;
 let latestDownloadUrl = "";
-let updateCheckBusy = false;
+let updateCheckSeq = 0;
+let includePrerelease = Boolean(storage.get("caveqis-check-prerelease", false));
+if (updatePrereleaseToggle) updatePrereleaseToggle.checked = includePrerelease;
 
 function renderPrivacyPolicy() {
   const container = $("#privacy-policy-content");
@@ -895,8 +947,8 @@ function renderIosGuide() {
           "从 App Store 安装 StosVPN（或 WireGuard 并导入 SideStore 配置），开启本地回环 VPN（仅用于本机签名校验，不会转发外网流量）。"
         ),
         bilingual(
-          "Download CAVEQIS-1.6.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
-          "下载 CAVEQIS-1.6.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
+          "Download CAVEQIS-1.7.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
+          "下载 CAVEQIS-1.7.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
         ),
       ],
     },
@@ -983,27 +1035,200 @@ function resolvePlatformDownloadUrl(payload, latest) {
 
 let lastUpdatePayload = null;
 
-function setUpdateStatus(text, detail = "", releaseUrl = "", downloadUrl = "") {
-  $("#update-status-text").textContent = text;
-  $("#update-status-detail").textContent = detail;
+function appendInlineMarkdown(parent, text) {
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[([^\]]+)\]\((https:\/\/github\.com\/fengyundn\/caveqis[^\s)]*)\))/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("`") && token.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = token.slice(1, -1);
+      parent.append(code);
+    } else if (token.startsWith("**") && token.endsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = token.slice(2, -2);
+      parent.append(strong);
+    } else if (match[2] && match[3] && isAllowedRepoUrl(match[3])) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "update-inline-link";
+      link.textContent = match[2];
+      link.addEventListener("click", () => openExternalUrl(match[3]));
+      parent.append(link);
+    } else {
+      parent.append(document.createTextNode(token));
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parent.append(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function renderReleaseNotes(container, markdown) {
+  if (!container) return;
+  container.replaceChildren();
+  const raw = String(markdown || "").replace(/\r\n?/g, "\n").trim();
+  if (!raw) {
+    const empty = document.createElement("p");
+    empty.className = "update-notes-empty";
+    empty.textContent = tr("暂无详细更新说明，可前往 GitHub 发布页查看完整内容。");
+    container.append(empty);
+    return;
+  }
+  let list = null;
+  let listTag = "";
+  let inCodeFence = false;
+  let codeLines = [];
+  const flushList = () => {
+    list = null;
+    listTag = "";
+  };
+  const flushCode = () => {
+    if (!codeLines.length) return;
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = codeLines.join("\n");
+    pre.append(code);
+    container.append(pre);
+    codeLines = [];
+  };
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      flushList();
+      if (inCodeFence) {
+        flushCode();
+        inCodeFence = false;
+      } else {
+        inCodeFence = true;
+      }
+      continue;
+    }
+    if (inCodeFence) {
+      codeLines.push(line);
+      continue;
+    }
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      flushList();
+      container.append(document.createElement("hr"));
+      continue;
+    }
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushList();
+      const heading = document.createElement("h4");
+      heading.className = "update-notes-heading";
+      appendInlineMarkdown(heading, headingMatch[2]);
+      container.append(heading);
+      continue;
+    }
+    const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (ulMatch || olMatch) {
+      const tag = ulMatch ? "ul" : "ol";
+      if (!list || listTag !== tag) {
+        list = document.createElement(tag);
+        listTag = tag;
+        container.append(list);
+      }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, (ulMatch || olMatch)[1]);
+      list.append(li);
+      continue;
+    }
+    flushList();
+    const p = document.createElement("p");
+    appendInlineMarkdown(p, trimmed);
+    container.append(p);
+  }
+  if (inCodeFence) flushCode();
+}
+
+function setUpdateStatus(text, detail = "", releaseUrl = "", downloadUrl = "", options = {}) {
+  const {
+    hasUpdate = false,
+    latestVersion = "",
+    isPrerelease = false,
+    releaseBody = "",
+  } = options;
+  const titleEl = $("#update-title");
+  const versionSub = $("#update-version-subtitle");
+  const modeSub = $("#update-mode-subtitle");
+  const preBadge = $("#update-prerelease-badge");
+  const statusCard = $("#update-status-card");
+  const notesPanel = $("#update-notes-panel");
+  const notesContent = $("#update-notes-content");
   const downloadButton = $("#update-download-latest");
+  const cancelButton = $("#update-cancel");
   const openButton = $("#update-open-release");
   const actions = $("#update-actions");
+
+  $("#update-status-text").textContent = text;
+  $("#update-status-detail").textContent = detail;
+
   const safeDownload = isAllowedRepoUrl(downloadUrl) ? downloadUrl : "";
   const safeRelease = isAllowedRepoUrl(releaseUrl) ? releaseUrl : "";
+
+  if (hasUpdate && latestVersion) {
+    updateDialog?.classList.add("has-update");
+    if (titleEl) {
+      titleEl.textContent = bilingual(
+        `New version found: v${latestVersion}`,
+        `发现新版本：v${latestVersion}`
+      );
+    }
+    if (preBadge) preBadge.hidden = !isPrerelease;
+    if (versionSub) versionSub.hidden = true;
+    if (modeSub) {
+      modeSub.textContent = `${tr("本地更新")} · v${APP_VERSION} → v${latestVersion}`;
+      modeSub.hidden = false;
+    }
+    if (statusCard) statusCard.hidden = true;
+    if (notesPanel) {
+      renderReleaseNotes(notesContent, releaseBody);
+      notesPanel.hidden = false;
+      const bodyScroll = $("#update-sheet-body");
+      if (bodyScroll) bodyScroll.scrollTop = 0;
+    }
+  } else {
+    updateDialog?.classList.remove("has-update");
+    if (titleEl) titleEl.textContent = tr("检查更新");
+    if (preBadge) preBadge.hidden = true;
+    if (versionSub) versionSub.hidden = false;
+    if (modeSub) modeSub.hidden = true;
+    if (statusCard) statusCard.hidden = false;
+    if (notesPanel) notesPanel.hidden = true;
+  }
+
   if (downloadButton) {
     latestDownloadUrl = safeDownload;
     downloadButton.hidden = !safeDownload;
+    downloadButton.textContent = tr("立即更新");
   }
-  if (safeRelease) {
-    latestReleaseUrl = safeRelease;
-    openButton.hidden = false;
-    openButton.className = safeDownload ? "graph-add" : "primary-button";
-  } else {
-    latestReleaseUrl = RELEASES_URL;
-    openButton.hidden = true;
+  if (cancelButton) {
+    cancelButton.hidden = !hasUpdate;
+    cancelButton.textContent = tr("取消");
   }
-  if (actions) actions.hidden = !safeDownload && !safeRelease;
+  if (openButton) {
+    if (safeRelease) {
+      latestReleaseUrl = safeRelease;
+      openButton.hidden = false;
+      openButton.textContent = tr("前往发布页");
+    } else {
+      latestReleaseUrl = RELEASES_URL;
+      openButton.hidden = true;
+    }
+  }
+  if (actions) actions.hidden = !safeDownload && !safeRelease && !hasUpdate;
 }
 
 function renderUpdatePayload(payload) {
@@ -1017,18 +1242,26 @@ function renderUpdatePayload(payload) {
   }
   const latest = String(payload.latestVersion).replace(/^v/i, "");
   const releaseUrl = isAllowedRepoUrl(payload.releaseUrl) ? payload.releaseUrl : RELEASES_URL;
+  const isPrerelease = Boolean(payload.prerelease) || latest.includes("-");
   if (compareSemver(latest, APP_VERSION) > 0) {
     const downloadUrl = resolvePlatformDownloadUrl(payload, latest) || releaseUrl;
     setUpdateStatus(
-      `${tr("发现新版本")} v${latest}`,
+      bilingual(`New version found: v${latest}`, `发现新版本：v${latest}`),
       payload.releaseName ? `${payload.releaseName} (v${APP_VERSION} → v${latest})` : `v${APP_VERSION} → v${latest}`,
       releaseUrl,
-      downloadUrl
+      downloadUrl,
+      {
+        hasUpdate: true,
+        latestVersion: latest,
+        isPrerelease,
+        releaseBody: payload.body || "",
+      }
     );
   } else {
+    const suffix = isPrerelease ? " (Pre-Release)" : "";
     setUpdateStatus(
       tr("当前已是最新版本。"),
-      bilingual(`Latest version: v${latest}`, `最新版本：v${latest}`),
+      bilingual(`Latest version: v${latest}${suffix}`, `最新版本：v${latest}${suffix}`),
       releaseUrl,
       ""
     );
@@ -1036,28 +1269,29 @@ function renderUpdatePayload(payload) {
 }
 
 async function checkForUpdates() {
-  if (updateCheckBusy) return;
-  updateCheckBusy = true;
+  const seq = ++updateCheckSeq;
   lastUpdatePayload = null;
+  const options = { prerelease: includePrerelease };
   setUpdateStatus(tr("正在检查更新…"));
   try {
     let payload;
     if (window.CaveqisDesktop?.checkUpdate) {
-      payload = await window.CaveqisDesktop.checkUpdate();
+      payload = await window.CaveqisDesktop.checkUpdate(options);
     } else if (window.CaveqisPlatform?.checkUpdate) {
-      payload = await window.CaveqisPlatform.checkUpdate();
+      payload = await window.CaveqisPlatform.checkUpdate(options);
     } else {
-      const response = await fetch("api/check-update");
+      const url = includePrerelease ? "api/check-update?prerelease=1" : "api/check-update";
+      const response = await fetch(url);
       payload = await response.json();
     }
+    if (seq !== updateCheckSeq) return;
     if (!payload?.ok || !payload.latestVersion) throw new Error("unavailable");
     lastUpdatePayload = payload;
     renderUpdatePayload(payload);
   } catch {
+    if (seq !== updateCheckSeq) return;
     lastUpdatePayload = { ok: false };
     renderUpdatePayload(lastUpdatePayload);
-  } finally {
-    updateCheckBusy = false;
   }
 }
 
@@ -1073,11 +1307,18 @@ for (const modal of [updateDialog, aboutDialog]) {
 $("#check-update-sidebar")?.addEventListener("click", () => {
   closeNavigation();
   $("#update-current-version").textContent = "v" + APP_VERSION;
+  if (updatePrereleaseToggle) updatePrereleaseToggle.checked = includePrerelease;
   updateDialog.showModal();
   checkForUpdates();
 });
+updatePrereleaseToggle?.addEventListener("change", event => {
+  includePrerelease = Boolean(event.target.checked);
+  storage.set("caveqis-check-prerelease", includePrerelease);
+  if (updateDialog?.open) checkForUpdates();
+});
 $("#sidebar-version-github")?.addEventListener("click", () => openExternalUrl(REPO_URL));
 $("#close-update")?.addEventListener("click", () => updateDialog.close());
+$("#update-cancel")?.addEventListener("click", () => updateDialog.close());
 $("#update-download-latest")?.addEventListener("click", () => openExternalUrl(latestDownloadUrl || latestReleaseUrl));
 $("#update-open-release")?.addEventListener("click", () => openExternalUrl(latestReleaseUrl));
 

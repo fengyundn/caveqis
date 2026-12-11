@@ -1,16 +1,18 @@
-"""Local / VPS WSGI app. Each calculation runs in a time-limited child process."""
+"""Local / VPS WSGI app. Calculations run in a pre-warmed, time-limited child process."""
 from __future__ import annotations
 
+import atexit
 import collections
 import json
 import multiprocessing as mp
 import os
 from pathlib import Path
+import queue
 import threading
 import time
 
 from flask import Flask, jsonify, request, send_from_directory
-from calculation import compute_result
+from calculation import clear_sympy_cache, compute_result, warmup_engine
 
 ROOT = Path(__file__).resolve().parent
 DEV_PREVIEW = os.environ.get("CAVEQIS_DEV_PREVIEW") == "1"
@@ -21,7 +23,8 @@ if os.environ.get("MATH_TRUST_PROXY") == "1":
     # Enable only when bound to loopback behind one configured reverse proxy.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_port=0, x_prefix=0)
 TIMEOUT = min(30, max(2, float(os.environ.get("MATH_TIMEOUT", "12"))))
-SLOTS = threading.BoundedSemaphore(min(2, max(1, int(os.environ.get("MATH_WORKERS", "1")))))
+WORKER_COUNT = min(2, max(1, int(os.environ.get("MATH_WORKERS", "1"))))
+WORKER_MAX_JOBS = 60
 RATE_LIMIT = 40
 SERVER_OPTIONS = {
     "threads": 6,
@@ -33,17 +36,151 @@ visits = collections.OrderedDict()
 visits_lock = threading.Lock()
 
 
-def calculation_worker(connection, data):
+def calculation_worker(req_reader, resp_writer):
+    """Persistent isolated worker that preloads SymPy once and serves bounded requests."""
     try:
         if os.name == "posix":
             import resource
             resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2, 384 * 1024**2))
-            resource.setrlimit(resource.RLIMIT_CPU, (int(TIMEOUT) + 1, int(TIMEOUT) + 2))
-        connection.send(compute_result(data))
+        warmup_engine()
+        for _ in range(WORKER_MAX_JOBS):
+            try:
+                data = req_reader.recv()
+            except (EOFError, OSError):
+                break
+            if data is None:
+                break
+            resp_writer.send(compute_result(data))
+            clear_sympy_cache()
     except (MemoryError, OSError):
         pass
     finally:
-        connection.close()
+        req_reader.close()
+        resp_writer.close()
+
+
+class _WarmWorker:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._process = None
+        self._req_writer = None
+        self._resp_reader = None
+        self._jobs = 0
+
+    def _dispose(self, graceful=False):
+        req_writer, resp_reader, process = self._req_writer, self._resp_reader, self._process
+        self._req_writer = self._resp_reader = self._process = None
+        self._jobs = 0
+        if graceful and req_writer is not None:
+            try:
+                req_writer.send(None)
+            except (BrokenPipeError, EOFError, OSError):
+                pass
+        for handle in (req_writer, resp_reader):
+            if handle is not None:
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+        if process is not None and process.pid is not None:
+            process.join(timeout=0.15 if graceful else 0.05)
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=1)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+
+    def ensure_started(self):
+        with self._lock:
+            if self._process is not None and self._process.is_alive() and self._jobs < WORKER_MAX_JOBS:
+                return
+            self._dispose(graceful=False)
+            context = mp.get_context("spawn")
+            req_reader, req_writer = context.Pipe(duplex=False)
+            resp_reader, resp_writer = context.Pipe(duplex=False)
+            process = context.Process(target=calculation_worker, args=(req_reader, resp_writer), daemon=True)
+            process.start()
+            req_reader.close()
+            resp_writer.close()
+            self._process = process
+            self._req_writer = req_writer
+            self._resp_reader = resp_reader
+            self._jobs = 0
+
+    def _respawn_async(self):
+        threading.Thread(target=self._safe_warmup, daemon=True, name="caveqis-warmup").start()
+
+    def _safe_warmup(self):
+        try:
+            self.ensure_started()
+        except Exception:
+            pass
+
+    def execute(self, data, timeout):
+        with self._lock:
+            for attempt in range(2):
+                if self._process is None or not self._process.is_alive() or self._jobs >= WORKER_MAX_JOBS:
+                    self._dispose(graceful=False)
+                    context = mp.get_context("spawn")
+                    req_reader, req_writer = context.Pipe(duplex=False)
+                    resp_reader, resp_writer = context.Pipe(duplex=False)
+                    process = context.Process(target=calculation_worker, args=(req_reader, resp_writer), daemon=True)
+                    process.start()
+                    req_reader.close()
+                    resp_writer.close()
+                    self._process = process
+                    self._req_writer = req_writer
+                    self._resp_reader = resp_reader
+                    self._jobs = 0
+                try:
+                    self._req_writer.send(data)
+                    break
+                except (BrokenPipeError, EOFError, OSError):
+                    self._dispose(graceful=False)
+                    if attempt == 1:
+                        return "resource", None
+
+            if not self._resp_reader.poll(timeout):
+                self._dispose(graceful=False)
+                self._respawn_async()
+                return "timeout", None
+            try:
+                answer = self._resp_reader.recv()
+            except (EOFError, OSError):
+                self._dispose(graceful=False)
+                self._respawn_async()
+                return "resource", None
+
+            self._jobs += 1
+            if self._jobs >= WORKER_MAX_JOBS:
+                self._dispose(graceful=True)
+                self._respawn_async()
+            return "ok", answer
+
+    def shutdown(self):
+        with self._lock:
+            self._dispose(graceful=True)
+
+
+_ALL_WORKERS = [_WarmWorker() for _ in range(WORKER_COUNT)]
+_WORKER_POOL: queue.Queue[_WarmWorker] = queue.Queue()
+for _worker in _ALL_WORKERS:
+    _WORKER_POOL.put(_worker)
+
+
+def start_warmup():
+    """Pre-warm the first calculation worker in the background without blocking startup."""
+    if _ALL_WORKERS:
+        _ALL_WORKERS[0]._respawn_async()
+
+
+def shutdown_workers():
+    for worker in _ALL_WORKERS:
+        worker.shutdown()
+
+
+atexit.register(shutdown_workers)
 
 
 @app.after_request
@@ -94,6 +231,7 @@ def preview_android_bridge():
     request() { return null; },
     isSystemDark() { return window.matchMedia("(prefers-color-scheme: dark)").matches; },
     setTheme() {},
+    hideKeyboard() {},
     configureMcp(enabled) {
       if (!enabled) return Promise.resolve({ enabled: false });
       return Promise.resolve({
@@ -120,7 +258,7 @@ def preview_android_shell():
   <meta charset="UTF-8">
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAVEQIS 1.6.0 · Android 实时预览</title>
+  <title>CAVEQIS 1.7.0 · Android 实时预览</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
@@ -142,7 +280,7 @@ def preview_android_shell():
 <body>
   <div class="stage">
     <div class="toolbar">
-      <span><strong>CAVEQIS 1.6.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <span><strong>CAVEQIS 1.7.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
       <a class="pill" href="/">切换到桌面版视图</a>
       <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+滑块</a>
       <a class="pill" href="/?platform=android#settings" target="android-frame">直接看设置</a>
@@ -159,7 +297,7 @@ def preview_android_shell():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.6.0")
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.7.0")
 
 
 def _is_allowed_repo_url(raw: str) -> bool:
@@ -205,6 +343,69 @@ def _release_asset_urls(tag: str, assets=None) -> dict:
     return result
 
 
+def _parse_semver(version: str):
+    cleaned = str(version or "").strip().lstrip("vV")
+    cleaned = cleaned.split("+", 1)[0]
+    core_part, _, pre_part = cleaned.partition("-")
+    core = []
+    for part in core_part.split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        core.append(int(digits) if digits else 0)
+    while len(core) < 3:
+        core.append(0)
+    pre = [p for p in pre_part.split(".") if p] if pre_part else []
+    return core, pre
+
+
+def _compare_semver(a: str, b: str) -> int:
+    core_a, pre_a = _parse_semver(a)
+    core_b, pre_b = _parse_semver(b)
+    for x, y in zip(core_a, core_b):
+        if x != y:
+            return 1 if x > y else -1
+    if len(core_a) != len(core_b):
+        return 1 if len(core_a) > len(core_b) else -1
+    if not pre_a and not pre_b:
+        return 0
+    if not pre_a:
+        return 1
+    if not pre_b:
+        return -1
+    for left, right in zip(pre_a, pre_b):
+        if left == right:
+            continue
+        left_num, right_num = left.isdigit(), right.isdigit()
+        if left_num and right_num:
+            return 1 if int(left) > int(right) else -1
+        if left_num != right_num:
+            return -1 if left_num else 1
+        return 1 if left > right else -1
+    if len(pre_a) != len(pre_b):
+        return 1 if len(pre_a) > len(pre_b) else -1
+    return 0
+
+
+def _pick_release(releases, include_prerelease: bool):
+    if isinstance(releases, dict):
+        return releases
+    if not isinstance(releases, list):
+        return None
+    best = None
+    best_tag = ""
+    for item in releases:
+        if not isinstance(item, dict) or item.get("draft"):
+            continue
+        if not include_prerelease and item.get("prerelease"):
+            continue
+        tag = str(item.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        if best is None or _compare_semver(tag, best_tag) > 0:
+            best = item
+            best_tag = tag
+    return best
+
+
 @app.get("/api/check-update")
 def check_update():
     import re
@@ -212,7 +413,8 @@ def check_update():
     import urllib.request
     from urllib.parse import unquote, urlsplit
 
-    current_version = "1.6.0"
+    current_version = "1.7.0"
+    include_prerelease = str(request.args.get("prerelease") or "").lower() in ("1", "true", "yes")
     user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
@@ -227,8 +429,13 @@ def check_update():
             return None
 
     opener = urllib.request.build_opener(_StrictGithubRedirect())
+    api_url = (
+        "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
+        if include_prerelease
+        else "https://api.github.com/repos/fengyundn/caveqis/releases/latest"
+    )
     req = urllib.request.Request(
-        "https://api.github.com/repos/fengyundn/caveqis/releases/latest",
+        api_url,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": user_agent,
@@ -236,8 +443,9 @@ def check_update():
     )
     try:
         with opener.open(req, timeout=8) as resp:
-            payload = json.loads(resp.read(131072).decode("utf-8", errors="replace"))
-        tag = str(payload.get("tag_name") or "").strip()
+            raw_payload = json.loads(resp.read(524288).decode("utf-8", errors="replace"))
+        payload = _pick_release(raw_payload, include_prerelease)
+        tag = str((payload or {}).get("tag_name") or "").strip()
         if tag:
             html_url = str(payload.get("html_url") or "")
             if not _is_allowed_repo_url(html_url):
@@ -250,6 +458,8 @@ def check_update():
                 releaseName=str(payload.get("name") or tag),
                 releaseUrl=html_url,
                 assets=_release_asset_urls(tag, payload.get("assets")),
+                prerelease=bool(payload.get("prerelease")),
+                body=str(payload.get("body") or "")[:32768],
                 publishedAt=str(payload.get("published_at") or ""),
             )
     except Exception:
@@ -285,6 +495,8 @@ def check_update():
         releaseName=tag,
         releaseUrl=location,
         assets=_release_asset_urls(tag),
+        prerelease="-" in tag,
+        body="",
         publishedAt="",
     )
 
@@ -319,39 +531,21 @@ def calculate():
             visits.popitem(last=False)
     if not allowed:
         return jsonify(ok=False, error="计算较频繁，请稍后再试（每分钟最多 40 次）。"), 429
-    if not SLOTS.acquire(blocking=False):
+    try:
+        worker = _WORKER_POOL.get_nowait()
+    except queue.Empty:
         return jsonify(ok=False, error="当前有计算正在进行，请稍后重试。"), 429
-    process = None
-    receiver = sender = None
     started = time.perf_counter()
     try:
-        context = mp.get_context("spawn")
-        receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(target=calculation_worker, args=(sender, data), daemon=True)
-        process.start()
-        sender.close()
-        if not receiver.poll(TIMEOUT):
+        status, answer = worker.execute(data, TIMEOUT)
+        if status == "timeout":
             return jsonify(ok=False, error=f"计算超过 {TIMEOUT:g} 秒已停止，请减小问题规模或简化表达式。"), 408
-        try:
-            answer = receiver.recv()
-        except EOFError:
+        if status != "ok" or answer is None:
             return jsonify(ok=False, error="计算超出资源限制，请简化表达式或缩小矩阵。"), 422
-        answer["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+        answer["elapsed_ms"] = max(1, round((time.perf_counter() - started) * 1000))
         return jsonify(answer), 200 if answer["ok"] else 422
     finally:
-        if process is not None and process.pid is not None:
-            process.join(timeout=0.1)
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=1)
-                if process.is_alive():
-                    process.kill()
-                    process.join()
-        if receiver is not None:
-            receiver.close()
-        if sender is not None:
-            sender.close()
-        SLOTS.release()
+        _WORKER_POOL.put(worker)
 
 
 @app.errorhandler(413)
@@ -373,4 +567,5 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8765)
     options = parser.parse_args()
     print(f"Math Toolbox: http://{options.host}:{options.port}", flush=True)
+    start_warmup()
     serve(app, host=options.host, port=options.port, **SERVER_OPTIONS)

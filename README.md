@@ -8,38 +8,38 @@ An offline mathematics toolbox for symbolic and numerical calculations, equation
 
 [![Latest release](https://img.shields.io/github/v/release/fengyundn/caveqis?label=release)](https://github.com/fengyundn/caveqis/releases/latest)
 
-<img src="docs/images/graphing.webp" alt="CAVEQIS 1.6.0 Liquid Glass graphing workspace with trigonometric curves, parameter sliders, expression editor, and reordered math keypad" width="960">
+<img src="docs/images/graphing.webp" alt="CAVEQIS 1.7.0 Liquid Glass graphing workspace with trigonometric curves, parameter sliders, expression editor, and reordered math keypad" width="960">
 
 ## Downloads
 
-Download an installer from the [CAVEQIS 1.6.0 release](https://github.com/fengyundn/caveqis/releases/tag/v1.6.0).
+Download an installer from the [CAVEQIS 1.7.0 release](https://github.com/fengyundn/caveqis/releases/tag/v1.7.0).
 
 | Platform | Installer |
 | --- | --- |
-| Windows 10 and 11 (x64) | [Download Windows installer](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/CAVEQIS-Setup-1.6.0-win-x64.exe) |
-| Linux (amd64) | [Download Linux `.deb`](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/CAVEQIS-1.6.0-linux-amd64.deb) |
-| macOS 12+ (Apple Silicon, ad-hoc signed) | [Download macOS `.dmg`](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/CAVEQIS-1.6.0-macos-arm64.dmg) |
-| Android 7 or later (arm64 or x86-64) | [Download Android `.apk`](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/CAVEQIS-1.6.0-android.apk) |
-| iOS 15 or later (arm64, ad-hoc signed) | [Download iOS `.ipa`](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/CAVEQIS-1.6.0-ios.ipa) |
+| Windows 10 and 11 (x64) | [Download Windows installer](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-Setup-1.7.0-win-x64.exe) |
+| Linux (amd64) | [Download Linux `.deb`](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-linux-amd64.deb) |
+| macOS 12+ (Apple Silicon, ad-hoc signed) | [Download macOS `.dmg`](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-macos-arm64.dmg) |
+| Android 7 or later (arm64 or x86-64) | [Download Android `.apk`](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-android.apk) |
+| iOS 15 or later (arm64, ad-hoc signed) | [Download iOS `.ipa`](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/CAVEQIS-1.7.0-ios.ipa) |
 
-Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/releases/download/v1.6.0/SHA256SUMS.txt).
+Verify your download with [SHA256SUMS.txt](https://github.com/fengyundn/caveqis/releases/download/v1.7.0/SHA256SUMS.txt).
 
 ## Overview
 
 - **Symbolic and numerical calculations.** Evaluate exact expressions (including degree/arcminute/arcsecond `° ′ ″` angles), simplify or factor algebra, work with matrices and determinants, and compute derivatives, integrals, limits, and series. Choose 0–50 decimal places for approximations, and browse, search, or pin up to 50 local history entries.
 - **Equation solving.** Solve single-variable equations, systems of equations, and selected matrix, differential, and integral equations. Enter equations and unknowns in separate fields.
-- **Interactive graphing.** Plot functions, implicit relations, inequalities, parametric curves, polar curves, and statistical charts. Click an intersection to see its coordinates, adjust parameters with sliders directly alongside the coordinate plane on every platform, and export plots as PNGs.
-- **Everyday utilities & Liquid Glass UI.** Convert units and calculate date differences, switch between English and Simplified Chinese, choose Light, Dark, or System Liquid Glass themes (with a **Reduce transparency** option in Settings), and check for updates from the sidebar with one-click platform installer downloads.
+- **Interactive graphing.** Plot functions, implicit relations, inequalities, parametric curves, polar curves, and statistical charts. Click an intersection to see its coordinates, adjust parameters with sliders (including Desmos-style auto-play bounce animation) directly alongside the coordinate plane on every platform, and export plots as PNGs.
+- **Everyday utilities & Liquid Glass UI.** Convert units and calculate date differences, switch between English and Simplified Chinese, choose Light, Dark, or System Liquid Glass themes (with a **Reduce transparency** option in Settings), and check for stable or **Pre-Release** updates with scrollable release notes and one-click platform installer downloads.
 
-On desktop, closing the window sends CAVEQIS to the background. On Android, the system Back action does the same. Choose **Settings → When closing → Quit** to exit directly. Mobile editions include a compact on-screen digit strip (`1–9 0 .`) alongside CAVEQIS's reordered math keys (`+ − × ÷ = ( )` first).
+On desktop, closing the window sends CAVEQIS to the background. On Android, the system Back action does the same. Choose **Settings → When closing → Quit** to exit directly. SymPy pre-warms in the background on startup so the first calculation responds rapidly, and mobile editions default keypad inputs to no-popup mode (`inputmode="none"`) with an on-demand **System keyboard** toggle alongside the compact digit strip (`1–9 0 .`) and reordered math keys (`+ − × ÷ = ( )` first).
 
 Connect an AI client to the local calculation engine with the [MCP configuration guide](docs/mcp.md). A browser edition can run locally or on a server. CAVEQIS uses SymPy for symbolic computation and KaTeX for formula rendering.
 
 ## Installing
 
 - **Windows.** Run the `.exe` and open **CAVEQIS** from the Start menu. The installer is unsigned, so Windows may show an unknown-publisher prompt.
-- **Linux.** On Debian 12 x86-64, run `sudo apt install ./CAVEQIS-1.6.0-linux-amd64.deb` from the download directory. Then open **CAVEQIS** from your application menu.
-- **macOS.** Open `CAVEQIS-1.6.0-macos-arm64.dmg` and drag **CAVEQIS** into **Applications**. The bundle uses free ad-hoc signing (`codesign -s -`, not notarized). On first launch, double-click once, then open **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Linux.** On Debian 12 x86-64, run `sudo apt install ./CAVEQIS-1.7.0-linux-amd64.deb` from the download directory. Then open **CAVEQIS** from your application menu.
+- **macOS.** Open `CAVEQIS-1.7.0-macos-arm64.dmg` and drag **CAVEQIS** into **Applications**. The bundle uses free ad-hoc signing (`codesign -s -`, not notarized). On first launch, double-click once, then open **System Settings → Privacy & Security** and choose **Open Anyway**.
 - **Android.** Open the `.apk` on your device to install it. If Android prompts you, allow app installation from the browser or file manager you used to open the file.
 - **iOS.** The `.ipa` is ad-hoc signed with offline SymPy bundled inside. Sideload it onto iPhone or iPad via **SideStore** (recommended with iOS Shortcuts for automatic 7-day refresh), **AltStore**, **Sideloadly**, **TrollStore** (on supported iOS versions), or Xcode (Personal Team).
 
@@ -57,10 +57,10 @@ On Linux, use `.venv/bin/python` in the last two commands. Open the local app at
 
 ### Docker
 
-Run the published Linux amd64 browser image (`1.6.0`). [Docker Hub](https://hub.docker.com/r/fengyundn/caveqis/tags)
+Run the published Linux amd64 browser image (`1.7.0`). [Docker Hub](https://hub.docker.com/r/fengyundn/caveqis/tags)
 
 ```sh
-docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:1.6.0
+docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:1.7.0
 ```
 
 To build from this checkout, run `docker build -t caveqis .` and use `caveqis` as the image name. Open `http://127.0.0.1:8765/` in your browser. The [deployment templates](deploy/) cover Nginx reverse proxying and a systemd service.

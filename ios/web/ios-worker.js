@@ -25,6 +25,7 @@ if "/home/pyodide" not in sys.path:
     sys.path.insert(0, "/home/pyodide")
 import calculation
 import caveqis_mcp
+calculation.warmup_engine()
 
 def _dispatch_mcp_text(raw_text):
     outcome = caveqis_mcp.dispatch(raw_text.encode("utf-8"))

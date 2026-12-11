@@ -1,6 +1,6 @@
 """HTTP contract and real isolated-worker smoke checks."""
 import unittest
-from app import app, visits
+from app import _compare_semver, _pick_release, app, visits
 
 
 class ApiTests(unittest.TestCase):
@@ -47,6 +47,20 @@ class ApiTests(unittest.TestCase):
         import collections,time
         visits["127.0.0.1"]=collections.deque([time.monotonic()]*40)
         self.assertEqual(self.calculate(expression="2+2").status_code,429)
+
+    def test_semver_and_prerelease_selection(self):
+        self.assertGreater(_compare_semver("1.7.0", "1.7.0-rc.1"), 0)
+        self.assertGreater(_compare_semver("1.7.0-rc.1", "1.7.0-beta.2"), 0)
+        self.assertGreater(_compare_semver("1.7.0-beta.10", "1.7.0-beta.2"), 0)
+        self.assertGreater(_compare_semver("1.8.0-alpha.1", "1.7.0"), 0)
+        releases = [
+            {"tag_name": "v1.8.0-draft", "draft": True, "prerelease": True},
+            {"tag_name": "v1.8.0-beta.2", "draft": False, "prerelease": True},
+            {"tag_name": "v1.7.0", "draft": False, "prerelease": False},
+            {"tag_name": "v1.8.0-beta.1", "draft": False, "prerelease": True},
+        ]
+        self.assertEqual(_pick_release(releases, include_prerelease=False)["tag_name"], "v1.7.0")
+        self.assertEqual(_pick_release(releases, include_prerelease=True)["tag_name"], "v1.8.0-beta.2")
 
 
 if __name__=="__main__":

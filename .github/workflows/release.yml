@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish GitHub Release for v1.6.0'
+        description: 'Publish GitHub Release for v1.7.0'
         type: boolean
         default: false
 
@@ -100,7 +100,7 @@ jobs:
             echo "$CAVEQIS_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/caveqis.p12
             export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis.p12
             gradle -p android :app:assembleRelease --no-daemon
-            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.6.0-android.apk
+            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.7.0-android.apk
           else
             # Free self-signed release keystore so the APK is directly installable.
             keytool -genkeypair -v -keystore /tmp/caveqis-ephemeral.p12 -storetype PKCS12 \
@@ -110,7 +110,7 @@ jobs:
             export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis-ephemeral.p12
             export CAVEQIS_ANDROID_KEYSTORE_PASSWORD=caveqis-release
             gradle -p android :app:assembleRelease --no-daemon
-            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.6.0-android.apk
+            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.7.0-android.apk
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -171,7 +171,7 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: caveqis-1.6.0-all-platforms
+          name: caveqis-1.7.0-all-platforms
           path: release-assets/*
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
@@ -179,12 +179,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [[ "$tag" != v* ]]; then tag="v1.6.0"; fi
+          if [[ "$tag" != v* ]]; then tag="v1.7.0"; fi
           ver="${tag#v}"
           cat > /tmp/release-notes.md <<EOF
-          CAVEQIS ${ver} fixes cross-platform update checking on Windows, macOS, and Linux (using an isolated proxy-aware update session plus a rate-limit-resilient GitHub release redirect fallback across all five platforms), switches **Updates** to check automatically on click without an extra manual button, adds one-click **Download latest version** direct installer links for each platform, and displays the GitHub version badge (\`${tag}\`) next to Current version and at the bottom of the sidebar.
+          ### What's New in CAVEQIS ${ver}
 
-          This release also adds degree (\`°\`), arcminute (\`′\`), and arcsecond (\`″\`) keys right before the comma on the math and graphing keypads with full DMS parsing, trigonometric support in both RAD and DEG modes, and automatic DMS angle readouts, while removing the desktop \`Ctrl + Enter\` hint from mobile (Android and iOS).
+          - **Instant First Calculation (SymPy Startup Warmup):** Preloads SymPy in the background right after launch across all 5 platforms and Docker/Web — using a single persistent warm worker subprocess on desktop/web (with cache cleanup, periodic recycling, and hard timeout protection), single-threaded background warmup on Android, and startup warmup inside the iOS Pyodide worker.
+          - **Mobile No-Popup Custom Keyboard & Double-Input Fix:** Fixed the critical keypad double-input bug on touch devices before tapping the input field; keypad-equipped inputs on mobile now default to \`inputmode="none"\` with a visible caret and a one-tap **⌨ System keyboard** toggle plus native keyboard dismissal on Android and iOS.
+          - **Pre-Release Toggle & V2rayNG-style Update Modal:** Added a persisted **Pre-Release** switch in **Updates** across all 5 platforms, SemVer 2.0 pre-release comparison, and a V2rayNG-style update modal featuring a fixed header, scrollable GitHub Release changelog, and fixed bottom-right **Cancel** / **Update now** actions.
+          - **Desmos-style Graph Parameter Auto-Play:** Added a **▶ / ⏸** auto-play bounce button to every graphing parameter slider for smooth left-to-right-to-left animation.
+          - **Expanded Local MCP Server (12 Tools):** Added dedicated ergonomic MCP tools for \`evaluate_expression\`, \`calculus\`, \`matrix\`, \`determinant\`, \`solve_matrix_equation\`, \`batch_calculate\`, \`convert_units\`, \`date_calculate\`, \`list_capabilities\`, and enhanced \`prepare_graph\` (supporting sliders, viewport, ranges, and title) alongside \`calculate\` and \`solve\`.
 
           ### Downloads
 
