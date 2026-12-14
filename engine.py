@@ -658,7 +658,7 @@ def graph_equation(left, right, variables):
     return None
 
 
-def compute_determinant(data, operation, parser, add, notes):
+def compute_determinant(data, operation, parser, add, notes, add_step=None):
     if operation == "formula":
         add("符号表达式结果", parser.parse(data.get("expression", "")))
         return
@@ -687,21 +687,43 @@ def compute_determinant(data, operation, parser, add, notes):
 
     determinant = a.det()
     if operation == "det":
+        if add_step and a.rows == 2:
+            formula = f"({s.sstr(a[0,0])})*({s.sstr(a[1,1])}) - ({s.sstr(a[0,1])})*({s.sstr(a[1,0])})"
+            formula_tex = rf"\left({s.latex(a[0,0])}\right)\left({s.latex(a[1,1])}\right) - \left({s.latex(a[0,1])}\right)\left({s.latex(a[1,0])}\right)"
+            add_step("行列式性质", text=formula, tex=formula_tex)
+        elif add_step and a.rows == 3:
+            terms_tex = " + ".join(
+                rf"\left({s.latex(a[0,c])}\right)\cdot\left({s.latex(s.factor(a.cofactor(0,c)))}\right)"
+                for c in range(3)
+            )
+            add_step("按行展开", text=f"det(A) = {s.sstr(determinant)}", tex=terms_tex)
         add("det(A)", s.factor(determinant))
     elif operation == "transpose":
+        if add_step:
+            add_step("行列式性质", text="det(A^T) = det(A)", tex=r"\det(A^T) = \det(A)")
         add("det(Aᵀ)", s.factor(determinant))
     elif operation == "product":
         b = matrix(data.get("matrixB", ""), parser)
         if b.shape != a.shape:
             raise InputError("乘积行列式要求两个同阶方阵。")
-        add("det(AB)", s.factor(determinant * b.det()))
+        det_b = b.det()
+        if add_step:
+            add_step("行列式性质", text=f"det(AB) = det(A)*det(B) = ({s.sstr(determinant)})*({s.sstr(det_b)})",
+                     tex=rf"\det(AB) = \det(A)\det(B) = \left({s.latex(determinant)}\right)\left({s.latex(det_b)}\right)")
+        add("det(AB)", s.factor(determinant * det_b))
     elif operation == "scale":
         k = parser.parse(data.get("scalar", "2"))
+        if add_step:
+            add_step("行列式性质", text=f"det(kA) = k^{a.rows} * det(A)",
+                     tex=rf"\det(kA) = \left({s.latex(k)}\right)^{{{a.rows}}}\cdot\left({s.latex(determinant)}\right)")
         add("det(kA)", s.factor(k ** a.rows * determinant))
     elif operation in {"power", "inverse"}:
         exponent = -1 if operation == "inverse" else bounded_int(data.get("power", 2), -20, 20, "矩阵幂次")
         if exponent < 0 and determinant == 0:
             raise InputError("矩阵不可逆，行列式为零。")
+        if add_step:
+            add_step("行列式性质", text=f"det(A^{exponent}) = (det(A))^{exponent}",
+                     tex=rf"\det(A^{{{exponent}}}) = \left({s.latex(determinant)}\right)^{{{exponent}}}")
         label = "det(A⁻¹)" if operation == "inverse" else f"det(A^{exponent})"
         add(label, s.factor(determinant ** exponent))
     else:
@@ -762,7 +784,26 @@ def compute(data):
     data["decimalPlaces"] = decimal_places
     calculus_input = CALCULUS_INPUT.search(data.get("expression", data.get("equations", "")))
     p = Parser(data.get("assumption", "complex"), category == "calculate" and data.get("angle") == "deg" and not calculus_input, category=="equations")
-    items, notes, graph = [], [], []
+    items, notes, graph, steps = [], [], [], []
+
+    def add_step(label, value=None, *, text=None, tex=None):
+        if len(steps) >= 12:
+            return
+        if value is not None:
+            step_text = text if text is not None else (
+                "\n".join(", ".join(s.sstr(value[r, c]) for c in range(value.cols)) for r in range(value.rows))
+                if isinstance(value, s.MatrixBase) else s.sstr(value)
+            )
+            step_tex = tex if tex is not None else s.latex(value)
+        else:
+            step_text = "" if text is None else str(text)
+            step_tex = tex
+        if len(step_text) + len(step_tex or "") > 4000:
+            return
+        entry = {"label": label, "text": step_text}
+        if step_tex:
+            entry["latex"] = step_tex
+        steps.append(entry)
 
     def add_graph(form):
         if form and len(form) <= 300 and form not in graph:
@@ -795,14 +836,26 @@ def compute(data):
             notes.append("C 为任意积分常数。")
         note_symbolic_value(value,summation=root=="sum")
     elif category == "calculate":
-        expr = p.parse(data.get("expression", ""))
+        raw_expr = p.parse(data.get("expression", ""))
         dms_used, angle_dim = p.last_dms_used, p.last_angle_dim
-        expr = expr.subs(p.substitutions(data.get("substitutions", "")), simultaneous=True)
+        subs = p.substitutions(data.get("substitutions", ""))
+        expr = raw_expr.subs(subs, simultaneous=True) if subs else raw_expr
         operations = {"evaluate": s.simplify, "simplify": s.simplify, "expand": s.expand,
                       "factor": s.factor, "cancel": s.cancel, "trigsimp": s.trigsimp}
         if op not in operations:
             raise InputError("未知的科学计算操作。")
         value = operations[op](expr)
+        if subs:
+            add_step("原表达式", raw_expr)
+            add_step("代入后表达式", expr)
+        elif expr != value:
+            add_step("原表达式", expr)
+        op_step_label = {
+            "evaluate": "化简结果", "simplify": "化简结果", "expand": "展开结果",
+            "factor": "因式分解结果", "cancel": "约分结果", "trigsimp": "三角化简结果",
+        }[op]
+        if steps:
+            add_step(op_step_label, value)
         add("计算结果", value)
         if dms_used and angle_dim == 1 and not value.free_symbols:
             deg_value = value if p.degrees else s.simplify(value * 180 / s.pi)
@@ -814,7 +867,7 @@ def compute(data):
             notes.append("当前三角函数输入为角度；反三角函数结果也以度表示。")
 
     elif category == "determinant":
-        compute_determinant(data, op, p, add, notes)
+        compute_determinant(data, op, p, add, notes, add_step)
 
     elif category == "matrix":
         a = matrix(data.get("matrixA", ""), p)
@@ -848,6 +901,8 @@ def compute(data):
         elif op == "det":
             add("det(A)", s.factor(a.det()))
         elif op == "inverse":
+            det_a = s.simplify(a.det())
+            add_step("行列式检验 det(A)", det_a)
             add("A⁻¹", a.inv())
         elif op == "transpose":
             add("Aᵀ", a.T)
@@ -858,6 +913,32 @@ def compute(data):
         elif op == "trace":
             add("tr(A)", s.trace(a))
         elif op == "rref":
+            if a.rows <= 5 and a.cols <= 6:
+                work = a.copy()
+                r_idx = 0
+                step_num = 0
+                for c_idx in range(work.cols):
+                    if r_idx >= work.rows or step_num >= 8:
+                        break
+                    piv = next((r for r in range(r_idx, work.rows) if s.simplify(work[r, c_idx]) != 0), None)
+                    if piv is None:
+                        continue
+                    if piv != r_idx:
+                        work.row_swap(r_idx, piv)
+                        step_num += 1
+                        add_step(f"行变换步骤 {step_num}：交换第 {r_idx + 1} 行与第 {piv + 1} 行", work.copy())
+                    piv_val = s.simplify(work[r_idx, c_idx])
+                    if piv_val != 1 and step_num < 8:
+                        work.row_op(r_idx, lambda v, _: s.simplify(v / piv_val))
+                        step_num += 1
+                        add_step(f"行变换步骤 {step_num}：第 {r_idx + 1} 行乘以 {s.sstr(s.simplify(1 / piv_val))}", work.copy())
+                    for r in range(work.rows):
+                        if r != r_idx and s.simplify(work[r, c_idx]) != 0 and step_num < 8:
+                            factor = s.simplify(work[r, c_idx])
+                            work.row_op(r, lambda v, j, f=factor, pr=r_idx: s.simplify(v - f * work[pr, j]))
+                            step_num += 1
+                            add_step(f"行变换步骤 {step_num}：第 {r + 1} 行消去第 {r_idx + 1} 行主元", work.copy())
+                    r_idx += 1
             reduced, pivots = a.rref()
             add("行最简形", reduced)
             notes.append("主元列（从 1 开始）：" + ("、".join(str(i + 1) for i in pivots) or "无"))
@@ -871,6 +952,9 @@ def compute(data):
         elif op == "eigen":
             if a.rows > 5:
                 raise InputError("特征值与特征向量计算目前限于 5×5 及以下。")
+            lam = s.Symbol("lambda")
+            poly = s.factor(a.charpoly(lam).as_expr())
+            add_step("特征多项式", poly)
             for eigenvalue, multiplicity, vectors in a.eigenvects():
                 add(f"特征值（代数重数 {multiplicity}）", eigenvalue)
                 for vector in vectors:
@@ -918,7 +1002,7 @@ def compute(data):
             tokens = re.split(r"[,，;；]+", spec)
             if len(tokens) > 6:
                 raise InputError("最多设置 6 组求导变量。")
-            steps, total = [], 0
+            diff_steps, total = [], 0
             for token in tokens:
                 parts = token.strip().split(":")
                 if len(parts) > 2:
@@ -926,21 +1010,35 @@ def compute(data):
                 var = p.symbol(parts[0].strip())
                 n = bounded_int(parts[1].strip() if len(parts) == 2 else data.get("order", 1), 1, 10, "求导阶数")
                 total += n
-                steps.append((var, n))
+                diff_steps.append((var, n))
             if total > 12:
                 raise InputError("总求导阶数不能超过 12。")
-            value = s.simplify(s.diff(expr, *steps))
+            add_step("原函数", expr)
+            current = expr
+            step_count = 0
+            for var, n in diff_steps:
+                for _ in range(n):
+                    current = s.simplify(s.diff(current, var))
+                    step_count += 1
+                    if total > 1 and step_count <= 6:
+                        add_step(f"第 {step_count} 阶导数 (对 {var})", current)
+            value = current
             add("导数", value)
         elif op in ("gradient", "hessian", "differential"):
             variables = p.variables(data.get("variables", "x,y"), 6)
             if op == "gradient":
-                value = s.Matrix([s.diff(expr, v) for v in variables])
+                partials = [s.diff(expr, v) for v in variables]
+                for v, part in zip(variables, partials):
+                    add_step(f"偏导数 ∂f/∂{v}", part)
+                value = s.Matrix(partials)
                 add("梯度 ∇f", value)
             elif op == "hessian":
                 value = s.hessian(expr, variables)
                 add("Hessian 矩阵", value)
             else:
                 terms = [(s.diff(expr, v), s.Symbol("d" + str(v))) for v in variables]
+                for v, (part, _) in zip(variables, terms):
+                    add_step(f"偏导数 ∂f/∂{v}", part)
                 value = s.Add(*(a*b for a, b in terms))
                 add("全微分 df", value)
                 notes.append("dx、dy 等表示对应变量的微分。")
@@ -955,6 +1053,7 @@ def compute(data):
         expr = p.parse(data.get("expression", ""))
         if op == "indefinite":
             var = p.symbol(data.get("variables", "x"))
+            add_step("被积函数", expr)
             value = s.integrate(expr, var)
             add("不定积分", value, numeric=False, tex=s.latex(value) + r" + C")
             items[-1]["text"] += " + C"
@@ -984,7 +1083,30 @@ def compute(data):
                 if any(v in low.free_symbols | high.free_symbols for v, _, _ in limits):
                     raise InputError("外层积分限不能包含已经在内层积分掉的变量。")
                 limits.append((var, low, high))
-            value = s.integrate(expr, *limits)
+            if op == "definite":
+                var, low, high = limits[0]
+                antideriv = s.integrate(expr, var)
+                if not antideriv.has(s.Integral):
+                    add_step("原函数 F(x)", antideriv)
+                    if low not in (s.oo, -s.oo) and high not in (s.oo, -s.oo):
+                        try:
+                            f_high = antideriv.subs(var, high)
+                            f_low = antideriv.subs(var, low)
+                            if not (f_high.has(s.zoo, s.nan, s.oo, -s.oo) or f_low.has(s.zoo, s.nan, s.oo, -s.oo)):
+                                add_step(
+                                    "牛顿-莱布尼茨公式 F(b) − F(a)",
+                                    text=f"({s.sstr(f_high)}) - ({s.sstr(f_low)})",
+                                    tex=rf"\left({s.latex(f_high)}\right) - \left({s.latex(f_low)}\right)",
+                                )
+                        except Exception:
+                            pass
+                value = s.integrate(expr, *limits)
+            else:
+                current = expr
+                for layer_idx, lim in enumerate(limits, 1):
+                    current = s.integrate(current, lim)
+                    add_step(f"第 {layer_idx} 层积分 (对 {lim[0]})", current)
+                value = current
             add("定积分" if op == "definite" else "多重积分", value)
         else:
             raise InputError("未知的积分操作。")
@@ -995,7 +1117,7 @@ def compute(data):
 
     elif category == "equations":
         from equation_solver import solve_equations
-        solve_equations(data,p,add,notes,InputError,add_graph)
+        solve_equations(data,p,add,notes,InputError,add_graph,add_step=add_step)
 
     elif category in {"analysis", "series"}:
         expr = p.parse(data.get("expression", ""))
@@ -1012,6 +1134,8 @@ def compute(data):
                 left = s.limit(expr, var, point, dir="-")
                 right = s.limit(expr, var, point, dir="+")
                 if left == right:
+                    add_step("左极限", left)
+                    add_step("右极限", right)
                     add("双侧极限", left)
                 else:
                     add("左极限", left)
@@ -1040,6 +1164,8 @@ def compute(data):
     if sum(len(i["text"]) + len(i["latex"]) for i in items) > 110000:
         raise InputError("结果过长，请减少矩阵规模或表达式复杂度。")
     result = {"items": items, "notes": list(dict.fromkeys(notes))}
+    if steps:
+        result["steps"] = steps
     if graph:
         result["graph"] = graph
     return result

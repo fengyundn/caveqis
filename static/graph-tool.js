@@ -7,6 +7,8 @@ const graphDefaults = ["y = x² - 2","y = x + 1"];
 const graphSettings = {...graphRangeDefaults};
 const graphView = {...graphViewDefaults};
 const graphSliderValues = {};
+const graphSliderMeta = {};
+const GRAPH_SLIDER_SPEEDS = [0.5, 1, 2];
 let graphRows, graphCompiled, graphFrame, graphGeometry, graphViewport;
 let graphSequence = 0, graphDrag = null, graphCursor = null;
 let lastSliderKeys = "";
@@ -362,6 +364,22 @@ function stopAllGraphSliderAnimations(shouldPersist = true) {
   }
 }
 
+function getSliderMeta(name) {
+  const value = Number(graphSliderValues[name] ?? 1);
+  const defaultRange = Math.max(10, Math.ceil(Math.abs(value)));
+  if (!graphSliderMeta[name]) {
+    graphSliderMeta[name] = {
+      min: -defaultRange,
+      max: defaultRange,
+      step: graphSliderStep(defaultRange),
+      speed: 1,
+      mode: "bounce",
+      open: false,
+    };
+  }
+  return graphSliderMeta[name];
+}
+
 function stepGraphSliderAnimations(timestamp) {
   graphSliderAnimFrame = null;
   if (!graphSliderAnimations.size || graphElement("graph-panel").hidden || document.hidden) {
@@ -379,19 +397,27 @@ function stepGraphSliderAnimations(timestamp) {
       graphSliderAnimations.delete(name);
       continue;
     }
+    const meta = getSliderMeta(name);
     const min = Number(slider.min);
     const max = Number(slider.max);
     const step = Number(slider.step) || 0.05;
     const span = max - min;
     if (!Number.isFinite(span) || span <= 0) continue;
+    const speed = Number(meta.speed) || 1;
     let current = Number.isFinite(state.current) ? state.current : Number(graphSliderValues[name] ?? 0);
-    let next = current + state.direction * (span / GRAPH_SLIDER_SWEEP_SECONDS) * dt;
-    if (next >= max) {
-      next = max - (next - max);
-      state.direction = -1;
-    } else if (next <= min) {
-      next = min + (min - next);
+    let next = current + state.direction * (span / GRAPH_SLIDER_SWEEP_SECONDS) * speed * dt;
+    if (meta.mode === "loop") {
       state.direction = 1;
+      if (next > max) next = min + ((next - min) % span);
+      else if (next < min) next = min;
+    } else {
+      if (next >= max) {
+        next = max - (next - max);
+        state.direction = -1;
+      } else if (next <= min) {
+        next = min + (min - next);
+        state.direction = 1;
+      }
     }
     next = Math.max(min, Math.min(max, next));
     state.current = next;
@@ -422,9 +448,10 @@ function toggleGraphSliderAnimation(name) {
   const row = graphElement("graph-sliders").querySelector(`[data-parameter="${name}"]`);
   const slider = row?.querySelector('input[type="range"]');
   if (!slider) return;
+  const meta = getSliderMeta(name);
   const current = Number(graphSliderValues[name] ?? slider.value ?? 0);
   const max = Number(slider.max);
-  const direction = current >= max ? -1 : 1;
+  const direction = meta.mode === "loop" ? 1 : (current >= max ? -1 : 1);
   graphSliderAnimations.set(name, { direction, current });
   updateSliderPlayButton(name);
   if (graphSliderAnimFrame === null) {
@@ -433,7 +460,7 @@ function toggleGraphSliderAnimation(name) {
   }
 }
 
-function renderGraphSliders() {
+function renderGraphSliders(force = false) {
   const params = graphCompiled.parameters;
   const paramSet = new Set(params);
   for (const name of [...graphSliderAnimations.keys()]) {
@@ -442,19 +469,33 @@ function renderGraphSliders() {
   const container = graphElement("graph-sliders");
   const keys = params.join(",") + "/" + language;
   graphElement("graph-parameters").hidden = !params.length;
-  if (keys === lastSliderKeys) return;
+  if (!force && keys === lastSliderKeys) return;
   lastSliderKeys = keys;
   container.innerHTML = params.map(name=>{
-    const value = graphSliderValues[name], range = Math.max(10,Math.ceil(Math.abs(value)));
-    const step = graphSliderStep(range);
+    const value = graphSliderValues[name];
+    const meta = getSliderMeta(name);
+    if (value < meta.min) meta.min = Math.floor(value);
+    if (value > meta.max) meta.max = Math.ceil(value);
     const playing = graphSliderAnimations.has(name);
     const playLabel = playing ? `${tr("暂停自动滑动")} ${name}` : `${tr("自动滑动参数")} ${name}`;
+    const speedLabel = `${tr("播放速度")} ${meta.speed}×`;
+    const modeLabel = tr(meta.mode === "loop" ? "单向循环" : "往返播放");
     const safeName = escapeHTML(name);
-    return `<div class="graph-slider" data-parameter="${safeName}">
-      <button type="button" class="graph-slider-play${playing ? " playing" : ""}" data-slider-play="${safeName}" aria-pressed="${playing}" aria-label="${escapeHTML(playLabel)}" title="${escapeHTML(playLabel)}">${playing ? "⏸" : "▶"}</button>
-      <label for="graph-slider-${safeName}">${safeName}</label>
-      <input type="range" id="graph-slider-${safeName}" min="${-range}" max="${range}" step="${step}" value="${value}">
-      <input type="number" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${escapeHTML(tr("参数值"))} ${safeName}">
+    return `<div class="graph-slider-wrap" data-parameter="${safeName}">
+      <div class="graph-slider">
+        <button type="button" class="graph-slider-play${playing ? " playing" : ""}" data-slider-play="${safeName}" aria-pressed="${playing}" aria-label="${escapeHTML(playLabel)}" title="${escapeHTML(playLabel)}">${playing ? "⏸" : "▶"}</button>
+        <label for="graph-slider-${safeName}">${safeName}</label>
+        <input type="range" id="graph-slider-${safeName}" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="${value}">
+        <input type="number" class="graph-slider-val" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${escapeHTML(tr("参数值"))} ${safeName}">
+        <button type="button" class="graph-slider-mini" data-slider-speed="${safeName}" title="${escapeHTML(speedLabel)}" aria-label="${escapeHTML(speedLabel)}">${meta.speed}×</button>
+        <button type="button" class="graph-slider-mini" data-slider-mode="${safeName}" title="${escapeHTML(modeLabel)}" aria-label="${escapeHTML(modeLabel)}">${meta.mode === "loop" ? "↻" : "⇄"}</button>
+        <button type="button" class="graph-slider-mini${meta.open ? " active" : ""}" data-slider-config="${safeName}" aria-expanded="${Boolean(meta.open)}" title="${escapeHTML(tr("滑块范围与步长"))}" aria-label="${escapeHTML(tr("滑块范围与步长"))}">⚙</button>
+      </div>
+      <div class="graph-slider-bounds" data-slider-bounds="${safeName}" ${meta.open ? "" : "hidden"}>
+        <label><span>${escapeHTML(tr("下限"))}</span><input type="number" data-bound="min" value="${meta.min}" step="any"></label>
+        <label><span>${escapeHTML(tr("上限"))}</span><input type="number" data-bound="max" value="${meta.max}" step="any"></label>
+        <label><span>${escapeHTML(tr("步长"))}</span><input type="number" data-bound="step" value="${meta.step}" min="0.0001" step="any"></label>
+      </div>
     </div>`;
   }).join("");
 }
@@ -846,23 +887,69 @@ graphElement("graph-restore").addEventListener("click",()=>{
 });
 graphElement("graph-sliders").addEventListener("click",event=>{
   const playBtn = event.target.closest("[data-slider-play]");
-  if (!playBtn) return;
-  toggleGraphSliderAnimation(playBtn.dataset.sliderPlay);
+  if (playBtn) { toggleGraphSliderAnimation(playBtn.dataset.sliderPlay); return; }
+  const speedBtn = event.target.closest("[data-slider-speed]");
+  if (speedBtn) {
+    const name = speedBtn.dataset.sliderSpeed;
+    const meta = getSliderMeta(name);
+    const idx = GRAPH_SLIDER_SPEEDS.indexOf(meta.speed);
+    meta.speed = GRAPH_SLIDER_SPEEDS[(idx + 1) % GRAPH_SLIDER_SPEEDS.length];
+    speedBtn.textContent = `${meta.speed}×`;
+    const speedLabel = `${tr("播放速度")} ${meta.speed}×`;
+    speedBtn.title = speedLabel;
+    speedBtn.setAttribute("aria-label", speedLabel);
+    return;
+  }
+  const modeBtn = event.target.closest("[data-slider-mode]");
+  if (modeBtn) {
+    const name = modeBtn.dataset.sliderMode;
+    const meta = getSliderMeta(name);
+    meta.mode = meta.mode === "loop" ? "bounce" : "loop";
+    modeBtn.textContent = meta.mode === "loop" ? "↻" : "⇄";
+    const modeLabel = tr(meta.mode === "loop" ? "单向循环" : "往返播放");
+    modeBtn.title = modeLabel;
+    modeBtn.setAttribute("aria-label", modeLabel);
+    return;
+  }
+  const cfgBtn = event.target.closest("[data-slider-config]");
+  if (cfgBtn) {
+    const name = cfgBtn.dataset.sliderConfig;
+    const meta = getSliderMeta(name);
+    meta.open = !meta.open;
+    const wrap = cfgBtn.closest("[data-parameter]");
+    const panel = wrap?.querySelector(`[data-slider-bounds]`);
+    if (panel) panel.hidden = !meta.open;
+    cfgBtn.classList.toggle("active", meta.open);
+    cfgBtn.setAttribute("aria-expanded", String(meta.open));
+  }
 });
 graphElement("graph-sliders").addEventListener("input",event=>{
   const row = event.target.closest("[data-parameter]");
   if (!row || event.target.value==="") return;
+  const name = row.dataset.parameter;
+  const boundKey = event.target.dataset.bound;
+  if (boundKey) {
+    const rawBound = Number(event.target.value);
+    if (!Number.isFinite(rawBound) || Math.abs(rawBound) > 1e6) return;
+    const meta = getSliderMeta(name);
+    const slider = row.querySelector('input[type="range"]');
+    if (boundKey === "min" && rawBound < meta.max) { meta.min = rawBound; slider.min = String(rawBound); }
+    else if (boundKey === "max" && rawBound > meta.min) { meta.max = rawBound; slider.max = String(rawBound); }
+    else if (boundKey === "step" && rawBound > 0) { meta.step = rawBound; slider.step = String(rawBound); }
+    return;
+  }
   const raw = Number(event.target.value);
   if (!Number.isFinite(raw) || Math.abs(raw)>1e6) return;
-  const name = row.dataset.parameter;
   stopGraphSliderAnimation(name, false);
   const slider = row.querySelector('input[type="range"]');
   const value = event.target===slider ? roundSliderValue(raw, Number(slider.step)) : raw;
   graphSliderValues[name] = value;
-  if (event.target===slider) row.querySelector('input[type="number"]').value = graphDisplayNumber(value);
+  const meta = getSliderMeta(name);
+  if (event.target===slider) row.querySelector(".graph-slider-val").value = graphDisplayNumber(value);
   else if (value<Number(slider.min) || value>Number(slider.max)) {
     const range=Math.ceil(Math.abs(value));
-    slider.min=-range; slider.max=range; slider.step=graphSliderStep(range);
+    meta.min=-range; meta.max=range; meta.step=graphSliderStep(range);
+    slider.min=-range; slider.max=range; slider.step=meta.step;
   }
   slider.value = value;
   graphLandmarkSelection = null;
@@ -875,7 +962,7 @@ document.addEventListener("visibilitychange",()=>{
   if (document.hidden) stopAllGraphSliderAnimations(true);
 });
 graphElement("graph-sliders").addEventListener("change",event=>{
-  if (event.target.type==="number") event.target.value=graphSliderValues[event.target.closest("[data-parameter]").dataset.parameter];
+  if (event.target.classList.contains("graph-slider-val")) event.target.value=graphSliderValues[event.target.closest("[data-parameter]").dataset.parameter];
 });
 graphElement("graph-table-select").addEventListener("change",renderGraphTable);
 for (const id of ["graph-table-start","graph-table-step"]) graphElement(id).addEventListener("input",renderGraphTable);

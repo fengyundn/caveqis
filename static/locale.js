@@ -80,7 +80,16 @@ const englishText = {
   "减弱透明效果": "Reduce transparency",
   "关闭多层毛玻璃模糊，在低配设备或省电模式下更流畅。": "Disables multi-layer glass blur for smoother performance and lower power use.",
   "数字键盘": "Number strip", "系统键盘": "System keyboard", "切换系统键盘": "Toggle system keyboard",
+  "隐藏键盘": "Hide keypad", "展开键盘": "Show keypad",
   "自动滑动参数": "Auto-play parameter", "暂停自动滑动": "Pause parameter",
+  "播放速度": "Playback speed", "滑块范围与步长": "Slider bounds & step", "下限": "Min", "上限": "Max",
+  "往返播放": "Bounce", "单向循环": "Loop",
+  "填入输入框": "Use in input", "已填入输入框": "Loaded into input", "公式预览": "Live preview",
+  "表格模式": "Grid", "文本模式": "Text", "行": "Rows", "列": "Cols",
+  "查看步骤": "Show steps",
+  "导出": "Export", "导入": "Import", "暂无可导出的历史记录": "No history entries to export",
+  "历史记录已导出": "History exported", "历史记录已导入": "History imported",
+  "无法读取此历史文件。请选择本工具箱导出的 JSON。": "Could not read this history file. Choose a JSON file exported by CAVEQIS.",
   "检查预发布版本": "Pre-Release", "包含测试版和候选发布版本": "Include beta and pre-release versions",
   "本地更新": "Local update", "更新说明": "Release notes",
   "暂无详细更新说明，可前往 GitHub 发布页查看完整内容。": "No detailed release notes provided. Open the GitHub release page to view full details.",
@@ -181,6 +190,16 @@ const englishResultText = {
   "请先填写表达式。": "Enter an expression first.", "度分秒格式有误，请使用如 30°、30°15′、30°15′36″ 的写法。": "Invalid DMS format. Use forms such as 30°, 30°15′, or 30°15′36″.", "度分秒符号须紧跟在数字、变量或括号表达式后，例如 30°15′36″。": "Place °, ′, or ″ directly after a number, variable, or parenthesized expression, such as 30°15′36″.", "每个方程只能有一个等号。": "Use at most one equals sign per equation.", "请填写 1～10 个方程，每行一个。": "Enter 1 to 10 equations, one per line.", "表达式格式有误，请检查括号、运算符和函数写法。": "Check parentheses, operators and function syntax.", "括号不匹配：请让 ()、[]、{} 成对，并按正确顺序嵌套。": "Match and nest each pair of parentheses or brackets.", "缺少右括号：请检查 ()、[]、{} 是否完整配对。": "A closing bracket is missing.", "除数不能为零。": "Division by zero is undefined.", "零不能取负次幂。": "Zero cannot be raised to a negative power.", "不支持此函数或参数，请参照输入帮助。": "This function or its arguments are unsupported. See the input guide.", "输入仅接受数学表达式，不支持属性、下标、代码或字符串。": "Enter a mathematical expression using the supported syntax.",
   "矩阵大小须为 1×1～8×8。": "Use a matrix between 1×1 and 8×8.", "A、B 的行数和列数须分别相同。": "A and B must have the same dimensions.", "A 的列数须等于 B 的行数。": "The columns of A must match the rows of B.", "矩阵不可逆，行列式为零。": "The matrix is singular.", "该操作要求方阵。矩阵右除要求 B 为可逆方阵。": "This operation requires a square matrix. For right division, B must be invertible.", "矩阵每行的列数必须相同。元素用逗号分隔，行用换行或分号分隔。": "Every row must have the same number of entries. Use commas for entries and newlines or semicolons for rows.", "矩阵不能包含空元素。": "Fill every matrix entry.", "未知数数量须等于 A 的列数。": "The number of unknowns must match the number of columns in A.", "求解 AX=B 时，A 与 B 的行数须相同。": "For AX = B, A and B must have the same number of rows.", "此处 B 请输入一列常数向量。": "Enter a single column for B.",
   "方程中的级数展开仍含余项。请使用级数求和，或用 trunc 显式取截断表达式。": "The equation contains a series remainder. Use a sum or explicitly use trunc for a truncated expression.", "方程含有无定义或无穷值，请检查积分收敛性、极限与定义域。": "The equation contains an undefined or infinite value. Check convergence and the domain.", "单变量符号求根接受一个方程和一个未知数；多元方程请选择自动或方程组求解。": "Exact single-variable mode expects one equation and one unknown. Choose Automatic or a system solver for multiple unknowns.", "初值数量须与未知数数量一致；可另起一行填写 guess: 1,1。": "Provide one starting value per unknown, for example guess: 1,1 on its own line.", "数值初值须为具体数值。": "Starting values must be numeric.", "数值求根前请将系数参数替换为具体数值。": "Substitute numeric coefficients before finding numerical roots.", "当前初值未能找到满足精度的根，请更换初值。": "No root was found near the starting values. Try different starting values.", "检测到非线性项，请改用符号求根或非线性方程组模式。": "Nonlinear terms detected. Choose a symbolic or nonlinear solver.", "当前有计算正在进行，请稍后重试。": "The engine is busy. Try again in a moment.", "计算超出资源限制，请简化表达式或缩小矩阵。": "The calculation exceeded available resources. Try a smaller problem.", "计算较频繁，请稍后再试（每分钟最多 40 次）。": "Calculation limit reached. Try again shortly (40 per minute).", "输入内容超过 24 KB，请拆分计算。": "Input exceeds 24 KB. Split it into smaller calculations.",
+  "原表达式": "Original expression", "代入后表达式": "After substitution", "化简结果": "Simplified result",
+  "展开结果": "Expanded form", "因式分解结果": "Factored form", "约分结果": "Cancelled rational form",
+  "三角化简结果": "Trigonometric simplification", "原函数": "Original function", "被积函数": "Integrand",
+  "原函数 F(x)": "Antiderivative F(x)", "牛顿-莱布尼茨公式 F(b) − F(a)": "Fundamental theorem F(b) − F(a)",
+  "标准形式 f(x) = 0": "Standard form f(x) = 0", "二次方程判别式 Δ = b² − 4ac": "Quadratic discriminant Δ = b² − 4ac",
+  "增广矩阵 [A | b]": "Augmented matrix [A | b]", "增广矩阵行最简形": "RREF of [A | b]",
+  "特征多项式": "Characteristic polynomial", "行列式检验 det(A)": "Determinant check det(A)",
+  "行列式性质": "Determinant identity", "导出的常微分方程": "Derived ODE",
+  "自动导出的初始条件": "Derived initial conditions", "初始条件": "Initial conditions",
+  "克罗内克线性化 (A ⊗ Bᵀ) vec(X) = vec(D)": "Kronecker linearization (A ⊗ Bᵀ) vec(X) = vec(D)",
 };
 
 function resultText(text, kind = "label") {
@@ -198,6 +217,12 @@ function resultText(text, kind = "label") {
     [/^展开到 (\d+) 次幂附近/, ([, order]) => `Expanded through degree ${order} with a Big O remainder. Laurent or fractional powers may occur.`],
     [/^计算超过 ([\d.]+) 秒/, ([, time]) => `The calculation exceeded ${time} seconds. Try simplifying the input.`],
     [/^(.+?)须为 ([-\d]+)～([-\d]+) 的整数。$/, ([, label, low, high]) => `${tr(label) === label ? "The value" : tr(label)} must be an integer from ${low} to ${high}.`],
+    [/^第 (\d+) 阶导数 \(对 ([^)]+)\)$/, ([, n, v]) => `Derivative step ${n} (d/d${v})`],
+    [/^偏导数 ∂f\/∂(.+)$/, ([, v]) => `Partial derivative ∂f/∂${v}`],
+    [/^第 (\d+) 层积分 \(对 ([^)]+)\)$/, ([, n, v]) => `Iterated integral layer ${n} (d${v})`],
+    [/^行变换步骤 (\d+)：交换第 (\d+) 行与第 (\d+) 行$/, ([, s, r1, r2]) => `Row operation ${s}: Swap R${r1} ↔ R${r2}`],
+    [/^行变换步骤 (\d+)：第 (\d+) 行乘以 (.+)$/, ([, s, r, f]) => `Row operation ${s}: R${r} ← (${f})·R${r}`],
+    [/^行变换步骤 (\d+)：第 (\d+) 行消去第 (\d+) 行主元$/, ([, s, r1, r2]) => `Row operation ${s}: Eliminate column in R${r1} using R${r2}`],
   ];
   for (const [pattern, format] of patterns) {
     const match = text.match(pattern);

@@ -58,7 +58,7 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "1.7.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.0.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
         expected_tools = {
             "calculate", "evaluate_expression", "solve", "calculus", "matrix",
@@ -123,9 +123,37 @@ class ToolTests(unittest.TestCase):
 
         caps = call("list_capabilities", section="all")["result"]["structuredContent"]
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["version"], "1.7.0")
+        self.assertEqual(caps["version"], "2.0.0")
         self.assertIn("temperature", caps["units"])
+        self.assertIn("calculate", caps["categories"])
         self.assertEqual(len(caps["tools"]), 12)
+
+    def test_v2_english_defaults_steps_and_field_errors(self):
+        # Default MCP output is English with optional lang="zh" and key intermediate steps.
+        en_res = call("solve", expression="x^2 - 5*x + 6 = 0", variables="x")["result"]["structuredContent"]
+        self.assertTrue(en_res["ok"])
+        self.assertEqual(en_res["items"][0]["label"], "Solution set")
+        self.assertTrue(en_res.get("steps"))
+        self.assertEqual(en_res["steps"][0]["label"], "Standard form f(x) = 0")
+
+        zh_res = call("solve", expression="x^2 - 5*x + 6 = 0", variables="x", lang="zh")["result"]["structuredContent"]
+        self.assertEqual(zh_res["items"][0]["label"], "解集")
+
+        # Field-level validation diagnostic names the invalid field and allowed enum values.
+        bad_cat = call("calculate", category="basic", expression="1+1")
+        self.assertEqual(bad_cat["error"]["code"], -32602)
+        self.assertIn("category", bad_cat["error"]["message"])
+        self.assertIn("calculate", bad_cat["error"]["message"])
+
+        bad_mode = call("solve", expression="x=1", mode="exact")
+        self.assertEqual(bad_mode["error"]["code"], -32602)
+        self.assertIn("mode", bad_mode["error"]["message"])
+        self.assertIn("solve", bad_mode["error"]["message"])
+
+        # Schema exposes explicit category enum on calculate tool.
+        listed = dispatch(request("tools/list"))["result"]["tools"]
+        calc_tool = next(t for t in listed if t["name"] == "calculate")
+        self.assertIn("calculate", calc_tool["inputSchema"]["properties"]["category"]["enum"])
 
 
 class MobileTransportTests(unittest.TestCase):

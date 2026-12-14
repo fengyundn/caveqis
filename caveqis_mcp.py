@@ -10,9 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
 
-from calculation import MAX_REQUEST_BYTES, MAX_RESULT_BYTES, compute_bounded, valid_calculation
+from calculation import MAX_REQUEST_BYTES, MAX_RESULT_BYTES, compute_bounded, localize_outcome, valid_calculation, warmup_engine
 
-VERSION = "1.7.0"
+VERSION = "2.0.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = MAX_REQUEST_BYTES + 4096
 
@@ -20,16 +20,55 @@ TEXT = {"type": "string"}
 DECIMALS = {"type": "integer", "minimum": 0, "maximum": 50}
 ASSUMPTION = {"enum": ["complex", "real", "positive"]}
 ANGLE = {"enum": ["rad", "deg"]}
+LANG = {"enum": ["en", "zh"], "description": "Output language for labels, steps, notes, and errors (default: 'en')."}
 FINITE_NUMBER = {"type": "number", "minimum": -1e15, "maximum": 1e15}
 BOOL = {"type": "boolean"}
 
-MATH_INPUT = {
-    key: TEXT
-    for key in ("category", "operation", "expression", "variables", "substitutions", "matrixA", "matrixB",
-                "matrixEquation", "bounds", "lower", "upper", "point", "direction", "order", "scalar",
-                "power", "row", "column", "angle", "assumption")
+CATEGORIES = (
+    "calculate", "determinant", "matrix", "integral",
+    "derivative", "analysis", "series", "equations",
+)
+CATEGORY_OPERATIONS = {
+    "calculate": ["evaluate", "simplify", "expand", "factor", "cancel", "trigsimp"],
+    "determinant": ["det", "minor", "cofactor", "expand_row", "expand_column", "transpose", "product", "scale", "power", "inverse", "formula"],
+    "matrix": ["add", "subtract", "multiply", "divide", "scale", "power", "inverse", "transpose", "adjoint", "rank", "trace", "rref", "eigen", "charpoly", "nullspace", "lu", "hadamard"],
+    "integral": ["indefinite", "definite", "multiple", "formula"],
+    "derivative": ["differentiate", "partial", "differential", "gradient", "hessian", "formula"],
+    "analysis": ["limit", "formula"],
+    "series": ["series", "summation", "formula"],
+    "equations": ["equation_auto", "equation_solve", "equation_linear", "equation_system", "equation_numeric", "equation_ode", "equation_integral", "equation_matrix"],
 }
-MATH_INPUT["decimalPlaces"] = DECIMALS
+
+MATH_INPUT = {
+    "category": {
+        "enum": list(CATEGORIES),
+        "description": "Calculation category (default: 'calculate'). Allowed: calculate, determinant, matrix, integral, derivative, analysis, series, equations.",
+    },
+    "operation": {
+        "type": "string",
+        "description": "Operation within category (e.g. evaluate/simplify/expand/factor/cancel/trigsimp, det/minor/cofactor, multiply/inverse/rref/eigen/lu, differentiate/partial/gradient/hessian, indefinite/definite/multiple, limit/series/summation, equation_auto/equation_solve/equation_ode). Call list_capabilities(section='operations') for the full map.",
+    },
+    "expression": {"type": "string", "description": "Math expression or newline-separated equations."},
+    "variables": {"type": "string", "description": "Variable(s), e.g. 'x', 'x, y', or 'x:2,y:1' for mixed partials."},
+    "substitutions": {"type": "string", "description": "Optional substitutions, e.g. 'x=2, y=3'."},
+    "matrixA": {"type": "string", "description": "Matrix A: comma-separated entries, newline or semicolon-separated rows (max 8x8)."},
+    "matrixB": {"type": "string", "description": "Matrix B for binary matrix/determinant operations."},
+    "matrixEquation": {"type": "string", "description": "JSON string for equation_matrix (prefer solve_matrix_equation tool)."},
+    "bounds": {"type": "string", "description": "Multiple integral bounds: 1-3 lines of 'var,lower,upper' innermost first."},
+    "lower": {"type": "string", "description": "Lower bound for definite integral or summation."},
+    "upper": {"type": "string", "description": "Upper bound for definite integral or summation (supports 'oo')."},
+    "point": {"type": "string", "description": "Limit or series expansion point."},
+    "direction": {"enum": ["+-", "-", "+"], "description": "Limit direction ('+-', '+', or '-')."},
+    "order": {"type": "string", "description": "Derivative or series expansion order."},
+    "scalar": {"type": "string", "description": "Scalar multiplier k."},
+    "power": {"type": "string", "description": "Matrix exponent n (-20 to 20)."},
+    "row": {"type": "string", "description": "1-based row index for determinant minor/cofactor/expansion."},
+    "column": {"type": "string", "description": "1-based column index for determinant minor/cofactor/expansion."},
+    "angle": ANGLE,
+    "assumption": ASSUMPTION,
+    "decimalPlaces": DECIMALS,
+    "lang": LANG,
+}
 
 EVALUATE_INPUT = {
     "expression": TEXT,
@@ -37,6 +76,7 @@ EVALUATE_INPUT = {
     "angle": ANGLE,
     "assumption": ASSUMPTION,
     "decimalPlaces": DECIMALS,
+    "lang": LANG,
 }
 
 EQUATION_INPUT = {
@@ -44,6 +84,7 @@ EQUATION_INPUT = {
     "domain": {"enum": ["real", "complex"]}, "decimalPlaces": DECIMALS,
     "mode": {"enum": ["auto", "solve", "linear", "system", "numeric", "ode", "integral", "matrix"]},
     "matrixEquation": TEXT,
+    "lang": LANG,
 }
 
 CALCULUS_OPS = (
@@ -71,6 +112,7 @@ CALCULUS_INPUT = {
     "substitutions": TEXT,
     "assumption": ASSUMPTION,
     "decimalPlaces": DECIMALS,
+    "lang": LANG,
 }
 
 MATRIX_OPS = (
@@ -86,6 +128,7 @@ MATRIX_INPUT = {
     "power": TEXT,
     "assumption": ASSUMPTION,
     "decimalPlaces": DECIMALS,
+    "lang": LANG,
 }
 
 DETERMINANT_OPS = (
@@ -103,6 +146,7 @@ DETERMINANT_INPUT = {
     "column": TEXT,
     "assumption": ASSUMPTION,
     "decimalPlaces": DECIMALS,
+    "lang": LANG,
 }
 
 MATRIX_EQUATION_INPUT = {
@@ -115,6 +159,7 @@ MATRIX_EQUATION_INPUT = {
     },
     "assumption": ASSUMPTION,
     "decimalPlaces": DECIMALS,
+    "lang": LANG,
 }
 
 BATCH_ITEM_SCHEMA = {
@@ -129,7 +174,8 @@ BATCH_INPUT = {
         "items": BATCH_ITEM_SCHEMA,
         "minItems": 1,
         "maxItems": 12,
-    }
+    },
+    "lang": LANG,
 }
 
 GRAPH_INPUT = {
@@ -307,53 +353,82 @@ def tool_result(outcome, is_error=False):
     return {"content": [{"type": "text", "text": text}], "structuredContent": outcome, "isError": is_error}
 
 
-def valid_argument(value, schema):
+def _describe_invalid(name, value, schema):
     if "enum" in schema:
-        return value in schema["enum"]
+        if value not in schema["enum"]:
+            allowed = ", ".join(map(str, schema["enum"]))
+            return f"Invalid '{name}': {value!r}. Allowed values: {allowed}."
+        return None
     kind = schema.get("type")
     if kind == "string":
-        return isinstance(value, str) and len(value) <= schema.get("maxLength", MAX_REQUEST_BYTES)
+        if not isinstance(value, str):
+            return f"Field '{name}' must be a string."
+        limit = schema.get("maxLength", MAX_REQUEST_BYTES)
+        if len(value) > limit:
+            return f"Field '{name}' exceeds maximum length ({limit})."
+        return None
     if kind == "integer":
-        return type(value) is int and schema["minimum"] <= value <= schema["maximum"]
+        if type(value) is not int or not (schema["minimum"] <= value <= schema["maximum"]):
+            return f"Field '{name}' must be an integer between {schema['minimum']} and {schema['maximum']}."
+        return None
     if kind == "number":
         if type(value) not in (int, float) or not math.isfinite(value):
-            return False
-        if "minimum" in schema and value < schema["minimum"]:
-            return False
-        if "maximum" in schema and value > schema["maximum"]:
-            return False
-        return True
+            return f"Field '{name}' must be a finite number."
+        if ("minimum" in schema and value < schema["minimum"]) or ("maximum" in schema and value > schema["maximum"]):
+            return f"Field '{name}' must be between {schema.get('minimum')} and {schema.get('maximum')}."
+        return None
     if kind == "boolean":
-        return type(value) is bool
+        return None if type(value) is bool else f"Field '{name}' must be a boolean."
     if kind == "array":
-        return (isinstance(value, list) and schema["minItems"] <= len(value) <= schema["maxItems"]
-                and all(valid_argument(entry, schema["items"]) for entry in value))
+        if not isinstance(value, list):
+            return f"Field '{name}' must be an array."
+        if not (schema["minItems"] <= len(value) <= schema["maxItems"]):
+            return f"Field '{name}' must contain between {schema['minItems']} and {schema['maxItems']} items."
+        for idx, entry in enumerate(value):
+            err = _describe_invalid(f"{name}[{idx}]", entry, schema["items"])
+            if err:
+                return err
+        return None
     if kind == "object":
         if not isinstance(value, dict):
-            return False
+            return f"Field '{name}' must be an object."
         if "maxProperties" in schema and len(value) > schema["maxProperties"]:
-            return False
+            return f"Field '{name}' exceeds maximum property count ({schema['maxProperties']})."
         props = schema.get("properties")
         additional = schema.get("additionalProperties", False)
         if props is not None:
-            if not all(req in value for req in schema.get("required", ())):
-                return False
+            for req in schema.get("required", ()):
+                if req not in value:
+                    return f"Missing required field '{name}.{req}'."
             for k, v in value.items():
                 if not isinstance(k, str):
-                    return False
+                    return f"Object keys in '{name}' must be strings."
                 if k in props:
-                    if not valid_argument(v, props[k]):
-                        return False
+                    err = _describe_invalid(f"{name}.{k}", v, props[k])
+                    if err:
+                        return err
                 elif isinstance(additional, dict):
-                    if not valid_argument(v, additional):
-                        return False
+                    err = _describe_invalid(f"{name}.{k}", v, additional)
+                    if err:
+                        return err
                 else:
-                    return False
-            return True
+                    allowed = ", ".join(props.keys())
+                    return f"Unknown field '{name}.{k}'. Allowed fields: {allowed}."
+            return None
         if isinstance(additional, dict):
-            return all(isinstance(k, str) and len(k) <= 64 and valid_argument(v, additional) for k, v in value.items())
-        return False
-    return False
+            for k, v in value.items():
+                if not isinstance(k, str) or len(k) > 64:
+                    return f"Keys in '{name}' must be strings of at most 64 characters."
+                err = _describe_invalid(f"{name}.{k}", v, additional)
+                if err:
+                    return err
+            return None
+        return f"Invalid object schema for '{name}'."
+    return f"Invalid value for '{name}'."
+
+
+def valid_argument(value, schema):
+    return _describe_invalid("argument", value, schema) is None
 
 
 def _resolve_unit(category, raw_unit):
@@ -517,6 +592,7 @@ def _run_list_capabilities(arguments):
     if section in ("all", "tools"):
         payload["tools"] = [{"name": item["name"], "description": item["description"]} for item in TOOLS]
     if section in ("all", "operations"):
+        payload["categories"] = CATEGORY_OPERATIONS
         payload["operations"] = {
             "evaluate_expression": ["evaluate", "simplify", "expand", "factor", "cancel", "trigsimp"],
             "solve": ["auto", "solve", "linear", "system", "numeric", "ode", "integral", "matrix"],
@@ -540,21 +616,32 @@ def _run_list_capabilities(arguments):
 
 
 def call_tool(params):
-    definition = next((item for item in TOOLS if item["name"] == params.get("name")), None)
+    tool_name = params.get("name")
+    definition = next((item for item in TOOLS if item["name"] == tool_name), None)
     arguments = params.get("arguments", {})
-    if not definition or not isinstance(arguments, dict):
-        raise ValueError
+    if not definition:
+        available = ", ".join(item["name"] for item in TOOLS)
+        raise ValueError(f"Unknown tool {tool_name!r}. Available tools: {available}.")
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool 'arguments' must be a JSON object.")
     schema = definition["inputSchema"]
     properties = schema["properties"]
-    if (not all(key in arguments for key in schema["required"])
-            or not all(key in properties and valid_argument(value, properties[key]) for key, value in arguments.items())):
-        raise ValueError
+    for req in schema["required"]:
+        if req not in arguments:
+            raise ValueError(f"Missing required parameter '{req}' for tool '{tool_name}'.")
+    for key, value in arguments.items():
+        if key not in properties:
+            allowed = ", ".join(properties.keys())
+            raise ValueError(f"Unknown parameter '{key}' for tool '{tool_name}'. Allowed parameters: {allowed}.")
+        err = _describe_invalid(key, value, properties[key])
+        if err:
+            raise ValueError(err)
 
     name = definition["name"]
     if name == "prepare_graph":
         rows = [value.strip() for value in arguments["expressions"]]
         if not all(rows):
-            raise ValueError
+            raise ValueError("Each expression in 'expressions' must be a non-empty string.")
         view = {"x": 0, "y": 0, "span": 13, "xSpan": 0, "ySpan": 0}
         if "view" in arguments:
             view.update(arguments["view"])
@@ -562,7 +649,7 @@ def call_tool(params):
         if "settings" in arguments:
             settings.update(arguments["settings"])
         if settings["tMin"] >= settings["tMax"] or settings["thetaMin"] >= settings["thetaMax"]:
-            raise ValueError
+            raise ValueError("In 'settings', tMin must be < tMax and thetaMin must be < thetaMax.")
         options = {"grid": True, "intersections": True, "trace": True}
         if "options" in arguments:
             options.update(arguments["options"])
@@ -585,23 +672,30 @@ def call_tool(params):
     if name == "list_capabilities":
         return _run_list_capabilities(arguments)
     if name == "batch_calculate":
+        batch_lang = arguments.get("lang", "en")
         deadline = monotonic() + 12.0
         results = []
         any_error = False
-        for item in arguments["items"]:
-            if not valid_calculation(item):
-                raise ValueError
+        for idx, item in enumerate(arguments["items"]):
+            payload_item = dict(item)
+            payload_item.setdefault("lang", batch_lang)
+            if not valid_calculation(payload_item):
+                raise ValueError(f"Invalid calculation object at items[{idx}].")
             remaining = deadline - monotonic()
             if remaining <= 0.05:
-                outcome = {"ok": False, "error": "计算超过 12 秒已停止，请减小问题规模或简化表达式。"}
+                outcome = localize_outcome(
+                    {"ok": False, "error": "计算超过 12 秒已停止，请减小问题规模或简化表达式。"},
+                    payload_item["lang"],
+                )
             else:
-                outcome = compute_bounded(dict(item), seconds=remaining)
+                outcome = compute_bounded(payload_item, seconds=remaining, wait_timeout=min(remaining, 10.0))
             if not outcome.get("ok"):
                 any_error = True
             results.append(outcome)
         return tool_result({"ok": not any_error, "count": len(results), "results": results}, any_error)
 
     data = dict(arguments)
+    data.setdefault("lang", "en")
     if name == "evaluate_expression":
         data["category"] = "calculate"
         data.setdefault("operation", "evaluate")
@@ -622,14 +716,14 @@ def call_tool(params):
         }
         encoded = json.dumps(payload_obj, ensure_ascii=False)
         if len(encoded.encode("utf-8")) > MAX_REQUEST_BYTES:
-            raise ValueError
+            raise ValueError("Encoded matrix equation exceeds the 24 KB limit.")
         data["category"] = "equations"
         data["operation"] = "equation_matrix"
         data["matrixEquation"] = encoded
 
     if not valid_calculation(data):
-        raise ValueError
-    outcome = compute_bounded(data)
+        raise ValueError("Invalid calculation fields.")
+    outcome = compute_bounded(data, wait_timeout=10.0)
     return tool_result(outcome, not outcome["ok"])
 
 
@@ -666,7 +760,10 @@ def dispatch(raw):
             outcome = call_tool(params)
         else:
             return error(-32601, "Method not found", request_id)
-    except (ArithmeticError, ValueError, RecursionError):
+    except ValueError as exc:
+        detail = str(exc).strip()
+        return error(-32602, detail if detail else "Invalid parameters", request_id)
+    except (ArithmeticError, RecursionError):
         return error(-32602, "Invalid parameters", request_id)
     return {"jsonrpc": "2.0", "id": request_id, "result": outcome}
 
@@ -676,6 +773,8 @@ def encode(value):
 
 
 def stdio():
+    # Pre-warm SymPy in a silent daemon thread so the first Agent math call is fast.
+    Thread(target=warmup_engine, daemon=True, name="caveqis-mcp-warmup").start()
     source, destination = sys.stdin.buffer, sys.stdout.buffer
     while raw := source.readline(MAX_MESSAGE + 1):
         if len(raw) > MAX_MESSAGE:

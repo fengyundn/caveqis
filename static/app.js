@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "2.0.0";
 const REPO_URL = "https://github.com/fengyundn/caveqis";
 const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
 const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
@@ -134,6 +134,8 @@ let history = storage.get("shuyan-history-v1", []);
 if (!Array.isArray(history)) history = [];
 history = trimHistory(history.map(migrateEntry).filter(entry => entry && Object.hasOwn(tools, entry.category) && entry.data && Array.isArray(entry.result?.items)));
 let latestResult = null;
+let lastAnswerText = String(storage.get("caveqis-last-ans", "") || "");
+const matrixGridMode = { A: false, B: false };
 let busy = false;
 let revision = 0;
 let toastTimer;
@@ -161,12 +163,127 @@ function input(name, label, value="", options={}) {
 function select(name,label,values,value) {
   return `<div class="field"><label class="field-label" for="${name}">${tr(label)}</label><select id="${name}" name="${name}">${values.map(([key,text])=>`<option value="${key}" ${key===value ? "selected" : ""}>${tr(text)}</option>`).join("")}</select></div>`;
 }
+function expressionToPreviewLatex(raw) {
+  const cleaned = String(raw || "").trim();
+  if (!cleaned || cleaned.length > 400) return "";
+  const lines = cleaned.split(/\r?\n/).map(line => line.trim()).filter(Boolean).filter(line => !/^\s*(vars|variables|unknowns|guess|guesses|domain|digits|precision|assume|未知数|变量|初值|数域|精度|假设)\s*:/iu.test(line));
+  if (!lines.length) return "";
+  const convertOne = (src) => {
+    let s = src
+      .replace(/[×✕·⋅∗]/g, "*")
+      .replace(/[÷∕⁄]/g, "/")
+      .replace(/[−–—]/g, "-")
+      .replace(/²/g, "^2").replace(/³/g, "^3")
+      .replace(/π/g, "pi")
+      .replace(/∞/g, "oo");
+    // Handle simple sqrt(...) and root(a, n)
+    for (let i = 0; i < 4; i++) {
+      s = s.replace(/\bsqrt\s*\(([^()]+)\)/gi, (_, inner) => `\\sqrt{${inner}}`);
+      s = s.replace(/\broot\s*\(([^(),]+),([^()]+)\)/gi, (_, a, n) => `\\sqrt[${n.trim()}]{${a.trim()}}`);
+      s = s.replace(/\babs\s*\(([^()]+)\)/gi, (_, inner) => `\\left|${inner}\\right|`);
+    }
+    // Simple fractions: a/b where a and b are simple tokens/groups
+    s = s.replace(/(?<![\\a-zA-Z0-9_])(\([^()]+\)|[a-zA-Z0-9_.]+)\s*\/\s*(\([^()]+\)|[a-zA-Z0-9_.]+)/g, (_, num, den) => {
+      const n = num.startsWith("(") && num.endsWith(")") ? num.slice(1, -1) : num;
+      const d = den.startsWith("(") && den.endsWith(")") ? den.slice(1, -1) : den;
+      return `\\frac{${n}}{${d}}`;
+    });
+    // Exponents: ^(expr) or ^token
+    s = s.replace(/\*\*/g, "^");
+    s = s.replace(/\^\(([^()]+)\)/g, "^{$1}");
+    s = s.replace(/\^([a-zA-Z0-9]+)/g, "^{$1}");
+    // Greek, constants, operators, functions
+    s = s.replace(/\boo\b/g, "\\infty")
+      .replace(/\bpi\b/gi, "\\pi ")
+      .replace(/<=/g, " \\le ").replace(/>=/g, " \\ge ").replace(/!=/g, " \\ne ")
+      .replace(/\b(sin|cos|tan|cot|sec|csc|asin|acos|atan|sinh|cosh|tanh|ln|log|exp|lim)\b/g, "\\operatorname{$1}")
+      .replace(/\bAns\b/gi, "\\mathrm{Ans}")
+      .replace(/\*/g, " \\cdot ");
+    return s;
+  };
+  return lines.slice(0, 4).map(convertOne).join(" \\\\ ");
+}
+
+function updateLiveMathPreview() {
+  const preview = $("#expression-preview");
+  const exprField = $("#expression");
+  if (!preview || !exprField) return;
+  const raw = exprField.value.trim();
+  if (!raw) {
+    preview.hidden = true;
+    preview.textContent = "";
+    return;
+  }
+  const latex = expressionToPreviewLatex(raw);
+  if (!latex) {
+    preview.hidden = true;
+    preview.textContent = "";
+    return;
+  }
+  preview.hidden = false;
+  let mathEl = preview.querySelector(".live-preview-math");
+  if (!mathEl) {
+    preview.innerHTML = `<span class="live-preview-tag">${escapeHTML(tr("公式预览"))}</span><span class="live-preview-math"></span>`;
+    mathEl = preview.querySelector(".live-preview-math");
+  }
+  math(mathEl, latex, false);
+}
+
+function parseMatrixText(raw) {
+  let text = String(raw || "").normalize("NFKC").replace(/[【〔]/g,"[").replace(/[】〕]/g,"]").replaceAll("、",",").trim();
+  if (!text) return [["", ""], ["", ""]];
+  if (text.startsWith("[[") && text.endsWith("]]")) text = text.slice(2, -2).replace(/\]\s*,\s*\[/g, "\n");
+  else if (text.startsWith("[") && text.endsWith("]")) text = text.slice(1, -1);
+  const rows = text.split(/[;；\n]+/).map(r => r.trim()).filter(Boolean).map(r => r.split(/[,，\t]+/).map(c => c.trim()));
+  if (!rows.length) return [["", ""], ["", ""]];
+  const rCount = Math.min(8, Math.max(1, rows.length));
+  const cCount = Math.min(8, Math.max(1, ...rows.map(r => r.length)));
+  return Array.from({length: rCount}, (_, r) => Array.from({length: cCount}, (_, c) => rows[r]?.[c] ?? "0"));
+}
+
+function renderMatrixGrid(letter) {
+  const textarea = $("#matrix" + letter);
+  const host = $("#matrix-grid-" + letter);
+  if (!textarea || !host) return;
+  const enabled = Boolean(matrixGridMode[letter]);
+  textarea.hidden = enabled;
+  host.hidden = !enabled;
+  const toggleBtn = document.querySelector(`[data-matrix-grid-toggle="${letter}"]`);
+  if (toggleBtn) {
+    toggleBtn.textContent = tr(enabled ? "文本模式" : "表格模式");
+    toggleBtn.setAttribute("aria-pressed", String(enabled));
+  }
+  if (!enabled) return;
+  const data = parseMatrixText(textarea.value);
+  const rows = data.length, cols = data[0].length;
+  host.innerHTML = `<div class="matrix-grid-bar">
+      <div class="matrix-dim-ctrl"><span>${tr("行")}</span><button type="button" class="small-chip" data-grid-dim="${letter}" data-dim="rows" data-delta="-1" ${rows <= 1 ? "disabled" : ""}>−</button><strong>${rows}</strong><button type="button" class="small-chip" data-grid-dim="${letter}" data-dim="rows" data-delta="1" ${rows >= 8 ? "disabled" : ""}>+</button></div>
+      <div class="matrix-dim-ctrl"><span>${tr("列")}</span><button type="button" class="small-chip" data-grid-dim="${letter}" data-dim="cols" data-delta="-1" ${cols <= 1 ? "disabled" : ""}>−</button><strong>${cols}</strong><button type="button" class="small-chip" data-grid-dim="${letter}" data-dim="cols" data-delta="1" ${cols >= 8 ? "disabled" : ""}>+</button></div>
+    </div>
+    <div class="matrix-grid-cells" style="grid-template-columns:repeat(${cols},minmax(0,1fr))" data-grid-letter="${letter}">
+      ${data.map((row, r) => row.map((cell, c) => `<input type="text" class="matrix-grid-cell mono" data-r="${r}" data-c="${c}" value="${escapeHTML(cell)}" autocomplete="off" spellcheck="false" aria-label="${letter}[${r+1},${c+1}]">`).join("")).join("")}
+    </div>`;
+}
+
+function syncMatrixTextareaFromGrid(letter) {
+  const textarea = $("#matrix" + letter);
+  const grid = document.querySelector(`.matrix-grid-cells[data-grid-letter="${letter}"]`);
+  if (!textarea || !grid) return;
+  const cells = [...grid.querySelectorAll(".matrix-grid-cell")];
+  const maxR = Math.max(0, ...cells.map(el => Number(el.dataset.r)));
+  const maxC = Math.max(0, ...cells.map(el => Number(el.dataset.c)));
+  const rows = Array.from({length: maxR + 1}, () => Array(maxC + 1).fill("0"));
+  for (const el of cells) rows[Number(el.dataset.r)][Number(el.dataset.c)] = el.value.trim() || "0";
+  textarea.value = rows.map(r => r.join(", ")).join("\n");
+  updateMatrixSizes();
+}
+
 function expression(d, label, example) {
   const angle = category === "calculate" ? `<span class="angle-switch" aria-label="${tr("三角函数角度单位")}">${["rad","deg"].map(unit=>`<button type="button" data-angle="${unit}" class="${d.angle===unit ? "active" : ""}" aria-pressed="${d.angle===unit}">${unit.toUpperCase()}</button>`).join("")}</span>` : "";
-  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div><textarea id="expression" name="expression" class="expression-input" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : 3}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea></div>`;
+  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div><textarea id="expression" name="expression" class="expression-input" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : 3}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea><div class="live-math-preview" id="expression-preview" aria-live="off" hidden></div></div>`;
 }
 function keypad(target, kind="math", compact=false) {
-  const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"]];
+  const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"],["Ans","Ans"]];
   const extra = [["ⁿ√","root(,3)"],["[","["],["]","]"],["{","{"],["}","}"],["asin","asin()"],["acos","acos()"],["atan","atan()"],["atan2","atan2(,1)"],["sinh","sinh()"],["cosh","cosh()"],["tanh","tanh()"],["sec","sec()"],["csc","csc()"],["cot","cot()"],["asinh","asinh()"],["acosh","acosh()"],["atanh","atanh()"],["n!","factorial()"],["log₁₀","log10()"],["gamma","gamma()"],["erf","erf()"],["floor","floor()"],["ceil","ceil()"],["conj","conjugate()"],["sign","sign()"],["re","re()"],["im","im()"]];
   const names = ["x","y","z","a","b","c","u","v","w","α","β","θ"].map(letter=>[letter,letter]);
   if (category==="equations") extra.push(["at","at(,x,0)"],["f(x)","f()"],["y(x)","y()"]);
@@ -185,9 +302,9 @@ function keypad(target, kind="math", compact=false) {
   const hasOperators = target === "expression" || category === "determinant" && ["matrixA","matrixB"].includes(target);
   const mobileDigits = kind === "math" ? `<div class="mobile-digit-strip" role="group" aria-label="${tr("数字键盘")}">${buttons(compactDigits)}</div>` : "";
   const sysKbdBtn = mathInput.isMobileKeypadMode(document)
-    ? `<div class="mobile-kbd-bar"><button type="button" class="mobile-kbd-toggle" data-system-keyboard="${target}" aria-pressed="false" title="${tr("切换系统键盘")}"><span aria-hidden="true">⌨</span><span>${tr("系统键盘")}</span></button></div>`
+    ? `<div class="mobile-kbd-bar"><button type="button" class="mobile-kbd-toggle" data-system-keyboard="${target}" aria-pressed="false" title="${tr("切换系统键盘")}"><span aria-hidden="true">⌨</span><span>${tr("系统键盘")}</span></button><button type="button" class="mobile-kbd-toggle mobile-kbd-collapse" data-keypad-collapse="${target}" aria-expanded="true" title="${tr("隐藏键盘")}"><span aria-hidden="true">▾</span><span>${tr("隐藏键盘")}</span></button></div>`
     : "";
-  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${sysKbdBtn}${options}</div>`;
+  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${sysKbdBtn}<div class="math-keypad-body">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div></div>`;
 }
 function operatorTemplates() {
   const d=drafts[category];
@@ -273,6 +390,8 @@ function resetResult() {
   latestResult = null;
   $("#copy-result").hidden = true;
   $("#send-result-graph").hidden = true;
+  const useBtn = $("#use-result-input");
+  if (useBtn) useBtn.hidden = true;
   $("#elapsed").textContent = "";
   $("#result-content").innerHTML = `<div class="empty-result"><p>${tr("在这里查看结果")}</p></div>`;
 }
@@ -332,8 +451,9 @@ function renderFields() {
       const id = "matrix" + letter;
       return `<div class="field"><label class="field-label" for="${id}"><span>${tr((determinant ? "行列式 " : "矩阵 ") + letter)} <span class="matrix-size" id="size-${letter}"></span></span></label>
         <textarea id="${id}" name="${id}" class="mono" rows="4" spellcheck="false" placeholder="${escapeHTML(example[id])}">${escapeHTML(draft[id])}</textarea>
+        <div class="matrix-grid-editor" id="matrix-grid-${letter}" hidden></div>
         <div class="matrix-controls"><span>${tr("填入")}</span><button type="button" class="small-chip" data-template="2" data-matrix="${letter}">2×2</button><button type="button" class="small-chip" data-template="3" data-matrix="${letter}">3×3</button>
-        <button type="button" class="small-chip" data-template="identity" data-matrix="${letter}">${tr("单位阵")}</button>${letter === "B" ? `<button type="button" id="swap-matrices" class="swap-button">${tr("交换 A / B")}</button>` : ""}</div></div>`;
+        <button type="button" class="small-chip" data-template="identity" data-matrix="${letter}">${tr("单位阵")}</button><button type="button" class="small-chip" data-matrix-grid-toggle="${letter}" aria-pressed="${Boolean(matrixGridMode[letter])}">${tr(matrixGridMode[letter] ? "文本模式" : "表格模式")}</button>${letter === "B" ? `<button type="button" id="swap-matrices" class="swap-button">${tr("交换 A / B")}</button>` : ""}</div></div>`;
     }).join("") + "</div>";
     if (draft.operation === "scale") html += input("scalar","数乘系数 k",draft.scalar,{placeholder:example.scalar});
     if (draft.operation === "power") html += input("power","矩阵幂次 n",draft.power,{type:"number",placeholder:example.power});
@@ -394,7 +514,9 @@ function renderFields() {
   $("#input-card").setAttribute("aria-labelledby",science ? "expression-label" : "input-title");
   if (matrixEquation) renderMatrixEquationDetails();
   else installKeypads();
+  for (const letter of ["A", "B"]) renderMatrixGrid(letter);
   updateMatrixSizes();
+  updateLiveMathPreview();
   updateCalculateLabel();
 }
 function updateMatrixSizes() {
@@ -501,21 +623,48 @@ function renderGuide(section = $("#help-category").value || utilityPage || categ
   $("#help-content").innerHTML = guideContent[section].map(({english,chinese,syntax,usageEn,usageZh}) =>
     `<section class="help-note"><h3>${escapeHTML(bilingual(english,chinese))}</h3><pre><code>${escapeHTML(syntax)}</code></pre><p>${escapeHTML(bilingual(usageEn,usageZh))}</p></section>`).join("");
 }
+function extractPrimaryAnswer(result) {
+  const first = result?.ok && Array.isArray(result.items) ? result.items[0] : null;
+  if (!first || typeof first.text !== "string") return "";
+  if (first.matrix) return first.text;
+  let cleaned = first.text.trim();
+  if (cleaned.endsWith(" + C")) cleaned = cleaned.slice(0, -4).trim();
+  if (/^\{.+\}$/.test(cleaned) || !cleaned || cleaned.length > 500) return "";
+  return cleaned;
+}
+
 function renderResult(result) {
   latestResult = result;
   $("#result-card").setAttribute("aria-busy","false");
   $("#elapsed").textContent = result.elapsed_ms ? (result.elapsed_ms/1000).toFixed(2)+" s" : "";
   $("#copy-result").hidden = !result.ok;
   $("#send-result-graph").hidden = !graphResultRows(result).length;
+  const primaryAns = extractPrimaryAnswer(result);
+  const useBtn = $("#use-result-input");
+  if (useBtn) useBtn.hidden = !primaryAns;
+  if (result.ok && primaryAns && !result.items?.[0]?.matrix) {
+    lastAnswerText = primaryAns;
+    storage.set("caveqis-last-ans", lastAnswerText);
+  }
   if (!result.ok) {
     $("#result-content").innerHTML = `<div class="result-error"><strong>${tr("暂时无法完成这次计算")}</strong><br>${escapeHTML(resultText(result.error,"error"))}</div>`;
     return;
   }
   const notes = [...new Set((result.notes || []).map(note => resultText(note,"note")))];
-  $("#result-content").innerHTML = result.items.map((item,index)=>`<div class="result-item"><div class="result-label">${escapeHTML(resultText(item.label))}</div><div class="math-output" id="output-${index}"></div>${item.approx ? `<div class="approx-result"><span>${tr("近似值")}</span><span id="approx-${index}"></span></div>` : ""}</div>`).join("") + (notes.length ? `<div class="result-notes">${notes.map(note=>`<p>${escapeHTML(note)}</p>`).join("")}</div>` : "");
+  const steps = Array.isArray(result.steps) ? result.steps.filter(step => step && (step.latex || step.text)) : [];
+  const stepsHtml = steps.length
+    ? `<details class="result-steps"><summary>${escapeHTML(tr("查看步骤"))} (${steps.length})</summary><ol class="result-steps-list">${steps.map((step, sIdx) => `<li class="result-step-item"><div class="result-step-label">${escapeHTML(resultText(step.label))}</div><div class="result-step-math" id="step-math-${sIdx}"></div></li>`).join("")}</ol></details>`
+    : "";
+  $("#result-content").innerHTML = result.items.map((item,index)=>`<div class="result-item"><div class="result-label">${escapeHTML(resultText(item.label))}</div><div class="math-output" id="output-${index}"></div>${item.approx ? `<div class="approx-result"><span>${tr("近似值")}</span><span id="approx-${index}"></span></div>` : ""}</div>`).join("") + stepsHtml + (notes.length ? `<div class="result-notes">${notes.map(note=>`<p>${escapeHTML(note)}</p>`).join("")}</div>` : "");
   result.items.forEach((item,index)=>{
     math($("#output-"+index),item.latex,true);
     if (item.approx) math($("#approx-"+index),item.approx_latex);
+  });
+  steps.forEach((step, sIdx) => {
+    const el = $("#step-math-" + sIdx);
+    if (!el) return;
+    if (step.latex) math(el, step.latex, false);
+    else el.textContent = resultText(step.text, "note");
   });
 }
 function summarize(data) {
@@ -575,6 +724,15 @@ async function calculate(event) {
     return;
   }
   const data = collect();
+  const payload = {...data};
+  if (lastAnswerText) {
+    const ansExpr = `(${lastAnswerText})`;
+    for (const key of ["expression", "lower", "upper", "point", "substitutions", "scalar", "matrixA", "matrixB"]) {
+      if (typeof payload[key] === "string" && /\bAns\b/i.test(payload[key])) {
+        payload[key] = payload[key].replace(/\bAns\b/gi, ansExpr);
+      }
+    }
+  }
   const requestRevision = revision;
   busy = true;
   $("#calculate-button").disabled = true;
@@ -583,13 +741,15 @@ async function calculate(event) {
   latestResult = null;
   $("#copy-result").hidden = true;
   $("#send-result-graph").hidden = true;
+  const useBtn = $("#use-result-input");
+  if (useBtn) useBtn.hidden = true;
   $("#elapsed").textContent = "";
   $("#result-card").setAttribute("aria-busy","true");
   renderLoading();
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(),35000);
   try {
-    const response = await platformRequest("api/calculate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),signal:controller.signal});
+    const response = await platformRequest("api/calculate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal:controller.signal});
     let result;
     try { result = await response.json(); } catch { throw new Error("计算服务响应异常，请确认服务已启动。"); }
     if (requestRevision === revision) renderResult(result);
@@ -614,6 +774,12 @@ async function calculate(event) {
 $("#calculation-form").addEventListener("submit",calculate);
 $("#calculation-form").addEventListener("input",event=>{
   if (event.target.id === "precision") validateDecimalPlaces();
+  if (event.target.id === "expression") updateLiveMathPreview();
+  if (event.target.classList?.contains("matrix-grid-cell")) {
+    const grid = event.target.closest(".matrix-grid-cells");
+    if (grid) syncMatrixTextareaFromGrid(grid.dataset.gridLetter);
+    return;
+  }
   if (event.target.id === "matrix-equation" && !event.isComposing) {
     collectMatrixEquation();
     renderMatrixEquationDetails();
@@ -651,6 +817,45 @@ document.addEventListener("click",event=>{
   }
   const angleButton = event.target.closest("[data-angle]");
   if (angleButton) { collect(); drafts[category].angle=angleButton.dataset.angle; renderFields(); }
+  const collapseBtn = event.target.closest("[data-keypad-collapse]");
+  if (collapseBtn) {
+    const pad = collapseBtn.closest(".math-keypad");
+    if (pad) {
+      const collapsed = pad.classList.toggle("is-collapsed");
+      collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+      const label = tr(collapsed ? "展开键盘" : "隐藏键盘");
+      collapseBtn.title = label;
+      const spans = collapseBtn.querySelectorAll("span");
+      if (spans[0]) spans[0].textContent = collapsed ? "▸" : "▾";
+      if (spans[1]) spans[1].textContent = label;
+    }
+    return;
+  }
+  const gridToggle = event.target.closest("[data-matrix-grid-toggle]");
+  if (gridToggle) {
+    const letter = gridToggle.dataset.matrixGridToggle;
+    matrixGridMode[letter] = !matrixGridMode[letter];
+    renderMatrixGrid(letter);
+    return;
+  }
+  const dimBtn = event.target.closest("[data-grid-dim]");
+  if (dimBtn) {
+    const letter = dimBtn.dataset.gridDim;
+    const dim = dimBtn.dataset.dim;
+    const delta = Number(dimBtn.dataset.delta);
+    const textarea = $("#matrix" + letter);
+    if (textarea) {
+      const data = parseMatrixText(textarea.value);
+      let rows = data.length, cols = data[0].length;
+      if (dim === "rows") rows = Math.min(8, Math.max(1, rows + delta));
+      else cols = Math.min(8, Math.max(1, cols + delta));
+      const resized = Array.from({length: rows}, (_, r) => Array.from({length: cols}, (_, c) => data[r]?.[c] ?? "0"));
+      textarea.value = resized.map(r => r.join(", ")).join("\n");
+      updateMatrixSizes();
+      renderMatrixGrid(letter);
+    }
+    return;
+  }
   const sysKbdButton = event.target.closest("[data-system-keyboard]");
   if (sysKbdButton) {
     const targetKey = sysKbdButton.dataset.systemKeyboard;
@@ -708,14 +913,17 @@ document.addEventListener("click",event=>{
   }
   const templateButton = event.target.closest("[data-template]");
   if (templateButton) {
-    const target = $("#matrix"+templateButton.dataset.matrix);
+    const letter = templateButton.dataset.matrix;
+    const target = $("#matrix"+letter);
     const identity = templateButton.dataset.template === "identity";
     const n = identity ? 3 : Number(templateButton.dataset.template);
     target.value = Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>identity ? Number(r===c) : r*n+c+1).join(", ")).join("\n");
     updateMatrixSizes();
+    renderMatrixGrid(letter);
   }
   if (event.target.closest("#swap-matrices")) {
     const a=$("#matrixA"),b=$("#matrixB"),previous=a.value; a.value=b.value; b.value=previous; updateMatrixSizes();
+    renderMatrixGrid("A"); renderMatrixGrid("B");
   }
   const pinButton = event.target.closest("[data-history-pin]");
   if (pinButton) {
@@ -772,6 +980,69 @@ $("#reset-form").addEventListener("click",()=>{
   revision++; renderFields(); renderSupport(); resetResult();
 });
 $("#clear-history").addEventListener("click",()=>{history=[];storage.set("shuyan-history-v1",[]);if($("#history-search"))$("#history-search").value="";renderHistory();toast("历史记录已清空");});
+$("#export-history")?.addEventListener("click",()=>{
+  if (!history.length) { toast("暂无可导出的历史记录"); return; }
+  const payload = JSON.stringify({format:"caveqis-history",version:1,exportedAt:new Date().toISOString(),entries:history},null,2);
+  const blob = new Blob([payload],{type:"application/json"});
+  if (window.CaveqisPlatform?.saveFile) {
+    window.CaveqisPlatform.saveFile("caveqis-history.json", blob);
+  } else {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = "caveqis-history.json"; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  toast("历史记录已导出");
+});
+$("#import-history")?.addEventListener("click",()=>$("#import-history-file")?.click());
+$("#import-history-file")?.addEventListener("change",async event=>{
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 2 * 1024 * 1024) throw Error();
+    const parsed = JSON.parse(await file.text());
+    const rawEntries = parsed?.format === "caveqis-history" && Array.isArray(parsed.entries) ? parsed.entries : null;
+    if (!rawEntries) throw Error();
+    const valid = rawEntries.map(migrateEntry).filter(entry => entry && Object.hasOwn(tools, entry.category) && entry.data && Array.isArray(entry.result?.items));
+    if (!valid.length) throw Error();
+    const seen = new Set(history.map(e => `${e.time}|${e.category}|${JSON.stringify(e.data)}`));
+    const merged = [...history];
+    for (const item of valid) {
+      const key = `${item.time}|${item.category}|${JSON.stringify(item.data)}`;
+      if (!seen.has(key)) { seen.add(key); merged.push(item); }
+    }
+    history = trimHistory(merged);
+    storage.set("shuyan-history-v1", history);
+    renderHistory();
+    toast("历史记录已导入");
+  } catch {
+    toast("无法读取此历史文件。请选择本工具箱导出的 JSON。");
+  }
+});
+$("#use-result-input")?.addEventListener("click",()=>{
+  const value = extractPrimaryAnswer(latestResult);
+  if (!value) return;
+  const isMatrix = Boolean(latestResult?.items?.[0]?.matrix);
+  if (isMatrix && $("#matrixA")) {
+    $("#matrixA").value = value;
+    updateMatrixSizes();
+    renderMatrixGrid("A");
+    toast("已填入输入框");
+    return;
+  }
+  const target = $("#expression");
+  if (target) {
+    target.value = value;
+    target.dispatchEvent(new Event("input",{bubbles:true}));
+    mathInput.focusVirtualInput(target);
+    toast("已填入输入框");
+  } else {
+    drafts.calculate.expression = value;
+    switchCategory("calculate");
+    toast("已填入输入框");
+  }
+});
 $("#copy-result").addEventListener("click",async()=>{
   if (!latestResult?.ok) return;
   const text=latestResult.items.map(item=>`${resultText(item.label)}: ${item.text}${item.approx ? "\n"+tr("近似值")+": "+item.approx : ""}`).join("\n\n") + (latestResult.notes?.length ? "\n\n"+latestResult.notes.map(note=>resultText(note,"note")).join("\n") : "");
@@ -947,8 +1218,8 @@ function renderIosGuide() {
           "从 App Store 安装 StosVPN（或 WireGuard 并导入 SideStore 配置），开启本地回环 VPN（仅用于本机签名校验，不会转发外网流量）。"
         ),
         bilingual(
-          "Download CAVEQIS-1.7.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
-          "下载 CAVEQIS-1.7.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
+          "Download CAVEQIS-2.0.0-ios.ipa, open SideStore → My Apps → tap +, and select the .ipa file to install.",
+          "下载 CAVEQIS-2.0.0-ios.ipa，打开 SideStore →「My Apps」→ 点左上角「+」，选中该 .ipa 文件完成安装。"
         ),
       ],
     },
@@ -1016,7 +1287,7 @@ function defaultPlatformDownloadUrl(platform, tag) {
     windows: `CAVEQIS-Setup-${ver}-win-x64.exe`,
     linux: `CAVEQIS-${ver}-linux-amd64.deb`,
     macos: `CAVEQIS-${ver}-macos-arm64.dmg`,
-    android: `CAVEQIS-${ver}-android.apk`,
+    android: `CAVEQIS-${ver}-android-arm64-v8a.apk`,
     ios: `CAVEQIS-${ver}-ios.ipa`,
   };
   const file = files[platform];
@@ -1427,7 +1698,8 @@ function renderPlatformHints() {
   }
 }
 $("#close-behavior-row").hidden = false;
-closeBehaviorSelect.value = storage.get("caveqis-close-behavior","background") === "quit" ? "quit" : "background";
+const defaultCloseBehavior = /\bLinux\b.*\bElectron\//.test(navigator.userAgent) ? "quit" : "background";
+closeBehaviorSelect.value = storage.get("caveqis-close-behavior", defaultCloseBehavior) === "quit" ? "quit" : "background";
 closeBehaviorSelect.addEventListener("change",()=>{
   storage.set("caveqis-close-behavior",closeBehaviorSelect.value);
   syncDesktopWindowOptions();

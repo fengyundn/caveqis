@@ -443,25 +443,39 @@ public final class MainActivity extends Activity {
         return redirectPayload != null ? redirectPayload : "{\"ok\":false}";
     }
 
+    private static String preferredAndroidAbi() {
+        if (Build.SUPPORTED_ABIS != null) {
+            for (String abi : Build.SUPPORTED_ABIS) {
+                if ("arm64-v8a".equalsIgnoreCase(abi)) return "arm64-v8a";
+                if ("x86_64".equalsIgnoreCase(abi)) return "x86_64";
+            }
+        }
+        return "arm64-v8a";
+    }
+
     private static String defaultAndroidDownloadUrl(String tag) {
         String ver = tag.replaceFirst("^[vV]", "");
+        String abi = preferredAndroidAbi();
         String candidate = "https://github.com/fengyundn/caveqis/releases/download/"
-            + Uri.encode(tag) + "/CAVEQIS-" + ver + "-android.apk";
+            + Uri.encode(tag) + "/CAVEQIS-" + ver + "-android-" + abi + ".apk";
         return isAllowedRepoUrl(candidate) ? candidate : "";
     }
 
     private static String matchAndroidDownloadUrl(JSONObject release, String tag) {
         JSONArray assets = release.optJSONArray("assets");
         if (assets != null) {
+            String abi = preferredAndroidAbi().toLowerCase(java.util.Locale.ROOT);
+            String fallbackApk = null;
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject asset = assets.optJSONObject(i);
                 if (asset == null) continue;
                 String name = asset.optString("name", "").toLowerCase(java.util.Locale.ROOT);
                 String url = asset.optString("browser_download_url", "");
-                if (name.endsWith(".apk") && isAllowedRepoUrl(url)) {
-                    return url;
-                }
+                if (!name.endsWith(".apk") || !isAllowedRepoUrl(url)) continue;
+                if (name.contains(abi)) return url;
+                if (fallbackApk == null) fallbackApk = url;
             }
+            if (fallbackApk != null) return fallbackApk;
         }
         return defaultAndroidDownloadUrl(tag);
     }

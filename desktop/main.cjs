@@ -2,14 +2,15 @@ const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, nativeThem
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdtempSync, writeFileSync } = require("node:fs");
+const nodeNet = require("node:net");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 
 const smokeOption = process.argv.find((arg) => arg.startsWith("--smoke-report="));
 const smokeReport = smokeOption?.slice("--smoke-report=".length);
-const port = smokeReport ? 18766 : 18765;
-const origin = `http://127.0.0.1:${port}`;
+let port = 0;
+let origin = "";
 const token = randomBytes(32).toString("hex");
 const resources = process.resourcesPath;
 const iconPath = path.join(resources, "caveqis.png");
@@ -18,15 +19,30 @@ let engine;
 let tray;
 let updateSession;
 let closing = false;
-let closeBehavior = "background";
+let closeBehavior = process.platform === "linux" ? "quit" : "background";
 let windowLanguage = "en";
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = nodeNet.createServer();
+    probe.unref();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const freePort = typeof address === "object" && address ? address.port : 0;
+      probe.close((closeErr) => (closeErr ? reject(closeErr) : resolve(freePort)));
+    });
+  });
+}
 
 if (smokeReport) {
   app.setPath("userData", mkdtempSync(path.join(tmpdir(), "caveqis-smoke-")));
   app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 }
 
-function startEngine() {
+async function startEngine() {
+  port = await findFreePort();
+  origin = `http://127.0.0.1:${port}`;
   return new Promise((resolve, reject) => {
     const executable = process.platform === "win32" ? "caveqis-engine.exe" : "caveqis-engine";
     engine = spawn(path.join(resources, "engine", executable), [], {
@@ -108,11 +124,16 @@ function defaultDownloadUrl(platform, tag) {
   const cleanTag = String(tag || "").trim();
   const ver = cleanTag.replace(/^v/i, "");
   if (!cleanTag || !ver) return "";
+  const isArm64 = process.arch === "arm64";
+  const isAppImage = Boolean(process.env.APPIMAGE);
+  const linuxFile = isAppImage
+    ? `CAVEQIS-${ver}-linux-${isArm64 ? "arm64" : "x86_64"}.AppImage`
+    : `CAVEQIS-${ver}-linux-${isArm64 ? "arm64" : "amd64"}.deb`;
   const names = {
     windows: `CAVEQIS-Setup-${ver}-win-x64.exe`,
-    linux: `CAVEQIS-${ver}-linux-amd64.deb`,
+    linux: linuxFile,
     macos: `CAVEQIS-${ver}-macos-arm64.dmg`,
-    android: `CAVEQIS-${ver}-android.apk`,
+    android: `CAVEQIS-${ver}-android-arm64-v8a.apk`,
     ios: `CAVEQIS-${ver}-ios.ipa`,
   };
   const file = names[platform];
@@ -121,12 +142,34 @@ function defaultDownloadUrl(platform, tag) {
 }
 
 function matchAssetDownloadUrl(assets, platform, tag) {
-  const extensions = { windows: ".exe", linux: ".deb", macos: ".dmg", android: ".apk", ios: ".ipa" };
-  const ext = extensions[platform];
-  if (ext && Array.isArray(assets)) {
-    const matched = assets.find((asset) => String(asset?.name || "").toLowerCase().endsWith(ext));
-    const safe = isAllowedRepoUrl(matched?.browser_download_url);
-    if (safe) return safe;
+  if (Array.isArray(assets)) {
+    const isArm64 = process.arch === "arm64";
+    const isAppImage = Boolean(process.env.APPIMAGE);
+    const matchers = {
+      windows: (n) => n.endsWith(".exe"),
+      macos: (n) => n.endsWith(".dmg"),
+      android: (n) => n.endsWith(".apk"),
+      ios: (n) => n.endsWith(".ipa"),
+      linux: (n) => {
+        const wantExt = isAppImage ? ".appimage" : ".deb";
+        if (!n.endsWith(wantExt)) return false;
+        return isArm64 ? n.includes("arm64") : !n.includes("arm64");
+      },
+    };
+    const matcher = matchers[platform];
+    if (matcher) {
+      const matched = assets.find((asset) => matcher(String(asset?.name || "").toLowerCase()));
+      const safe = isAllowedRepoUrl(matched?.browser_download_url);
+      if (safe) return safe;
+    }
+    if (platform === "linux") {
+      const fallbackMatched = assets.find((asset) => {
+        const n = String(asset?.name || "").toLowerCase();
+        return (n.endsWith(".deb") || n.endsWith(".appimage")) && (isArm64 ? n.includes("arm64") : !n.includes("arm64"));
+      });
+      const safeFallback = isAllowedRepoUrl(fallbackMatched?.browser_download_url);
+      if (safeFallback) return safeFallback;
+    }
   }
   return defaultDownloadUrl(platform, tag);
 }
@@ -322,20 +365,25 @@ async function openWindow() {
       document.querySelector('[data-graph-example="sliders"]').click();
       const graphLoaded = !document.querySelector("#graph-panel").hidden
         && !document.querySelector("#graph-parameters").hidden;
+      const expectedClose = ${JSON.stringify(process.platform === "linux" ? "quit" : "background")};
       const closeSettingLoaded = !document.querySelector("#close-behavior-row").hidden
-        && document.querySelector("#close-behavior").value === "background";
+        && document.querySelector("#close-behavior").value === expectedClose;
       const ok = document.title.includes("CAVEQIS") && icon.ok
         && result.ok && result.items[0].text === "11/15" && graphLoaded && closeSettingLoaded;
       return { ok, title: document.title, icon: icon.status, calculation: result, graphLoaded, closeSettingLoaded };
     })()`);
     restoreWindow();
-    window.close();
-    result.keptRunningOnClose = Boolean(window);
-    if (result.keptRunningOnClose) {
-      restoreWindow();
-      await window.webContents.executeJavaScript('window.CaveqisDesktop?.setWindowOptions("quit","en")');
+    if (process.platform !== "linux") {
+      window.close();
+      result.keptRunningOnClose = Boolean(window);
+      if (result.keptRunningOnClose) {
+        restoreWindow();
+        await window.webContents.executeJavaScript('window.CaveqisDesktop?.setWindowOptions("quit","en")');
+      }
+      result.ok = result.ok && result.keptRunningOnClose && closeBehavior === "quit";
+    } else {
+      result.ok = result.ok && closeBehavior === "quit";
     }
-    result.ok = result.ok && result.keptRunningOnClose && closeBehavior === "quit";
     result.profile = app.getPath("userData");
     writeFileSync(smokeReport, JSON.stringify(result, null, 2));
     if (result.ok) window.close();

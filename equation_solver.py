@@ -66,7 +66,7 @@ def check_unknown_function(function, unknown, error):
         raise error("请填写方程中的未知函数，例如 y(x) 或 y。")
 
 
-def ordinary_differential(pairs,add,notes,error,unknown=None):
+def ordinary_differential(pairs,add,notes,error,unknown=None,add_step=None):
     ode_rows=[i for i,(left,right) in enumerate(pairs) if bare_derivatives(left-right)]
     if len(ode_rows)!=1:
         raise error("目前支持一个未知函数的常微分方程，可附初始条件；联立微分方程和偏微分方程暂不支持。")
@@ -99,6 +99,12 @@ def ordinary_differential(pairs,add,notes,error,unknown=None):
         if left in ics:
             raise error("同一个初始条件请只填写一次。")
         ics[left]=right
+    if add_step:
+        add_step("标准形式 f(x) = 0", s.Eq(equation, 0))
+        if ics:
+            ic_text = ", ".join(f"{s.sstr(k)} = {s.sstr(v)}" for k, v in ics.items())
+            ic_tex = r",\; ".join(f"{s.latex(k)} = {s.latex(v)}" for k, v in ics.items())
+            add_step("初始条件", text=ic_text, tex=ic_tex)
     answer=s.dsolve(s.Eq(equation,0),function,ics=ics or None)
     answers=answer if isinstance(answer,list) else [answer]
     for solution in answers:
@@ -108,7 +114,7 @@ def ordinary_differential(pairs,add,notes,error,unknown=None):
     notes.append("当前求解对象是单函数常微分方程；返回隐式解或特殊函数也是可能的。")
 
 
-def volterra_equation(pairs,add,notes,error,unknown=None):
+def volterra_equation(pairs,add,notes,error,unknown=None,add_step=None):
     if len(pairs)!=1:
         raise error("积分方程模式目前接受一个 Volterra 型积分方程，初值由积分下限自动导出。")
     expression=pairs[0][0]-pairs[0][1]
@@ -150,6 +156,12 @@ def volterra_equation(pairs,add,notes,error,unknown=None):
         if len(values)!=1:
             raise error("无法从积分方程导出唯一初值，请检查积分下限或改写方程。")
         ics[initial]=values[0]
+    if add_step:
+        add_step("导出的常微分方程", s.Eq(derived, 0))
+        if ics:
+            ic_text = ", ".join(f"{s.sstr(k)} = {s.sstr(v)}" for k, v in ics.items())
+            ic_tex = r",\; ".join(f"{s.latex(k)} = {s.latex(v)}" for k, v in ics.items())
+            add_step("自动导出的初始条件", text=ic_text, tex=ic_tex)
     answer=s.dsolve(s.Eq(derived,0),function,ics=ics)
     answers=answer if isinstance(answer,list) else [answer]
     verified=[]
@@ -167,7 +179,7 @@ def volterra_equation(pairs,add,notes,error,unknown=None):
     notes.append("此解已回代原积分方程核对；目前支持可通过至多三次求导消去积分的单函数 Volterra 型方程。")
 
 
-def solve_matrix_equation(data, parser, add, notes, error):
+def solve_matrix_equation(data, parser, add, notes, error, add_step=None):
     from engine import matrix, normalize_math_text
 
     try:
@@ -226,6 +238,10 @@ def solve_matrix_equation(data, parser, add, notes, error):
     # Row-wise flattening turns A*X*B into (A ⊗ B.T) times the entries of X.
     coefficients = s.kronecker_product(a, b.T)
     values = s.Matrix(list(target))
+    if add_step and coefficients.rows <= 16 and coefficients.cols <= 16:
+        add_step("克罗内克线性化 (A ⊗ Bᵀ) vec(X) = vec(D)",
+                 text=f"({a.rows}×{a.cols}) * X * ({b.rows}×{b.cols}) = ({target.rows}×{target.cols})",
+                 tex=rf"\left({s.latex(a)} \otimes {s.latex(b.T)}\right)\operatorname{{vec}}({name}) = \operatorname{{vec}}\left({s.latex(target)}\right)")
     try:
         solution, parameters = coefficients.gauss_jordan_solve(values)
     except ValueError as exc:
@@ -241,10 +257,10 @@ def solve_matrix_equation(data, parser, add, notes, error):
         notes.append("含参数矩阵的结果按一般参数条件计算；特殊参数取值可能改变秩、可逆性或解的数量。")
 
 
-def solve_equations(data,parser,add,notes,error,add_graph):
+def solve_equations(data,parser,add,notes,error,add_graph,add_step=None):
     mode=data.get("operation","auto")
     if mode == "matrix":
-        return solve_matrix_equation(data, parser, add, notes, error)
+        return solve_matrix_equation(data, parser, add, notes, error, add_step=add_step)
     rows=document_rows(data.get("equations",""))
     if not 1<=len(rows)<=10:
         raise error("请填写 1～10 个方程，每行一个。")
@@ -263,9 +279,9 @@ def solve_equations(data,parser,add,notes,error,add_graph):
     if functional_integral:
         if mode not in ("auto","integral","ode"):
             raise error("这是未知函数的积分方程，请选择方程自动求解或积分方程模式。")
-        return volterra_equation(pairs,add,notes,error,data.get("variables"))
+        return volterra_equation(pairs,add,notes,error,data.get("variables"),add_step=add_step)
     if any(bare_derivatives(expr) for expr in residuals) or mode=="ode":
-        return ordinary_differential(pairs,add,notes,error,data.get("variables"))
+        return ordinary_differential(pairs,add,notes,error,data.get("variables"),add_step=add_step)
     if any(expr.has(AppliedUndef,s.Derivative,s.Limit) for expr in residuals):
         raise error("仍含未知函数或未求出的极限；函数方程需要更多条件，不能当成普通代数方程直接求根。")
     if any(expr.has(s.Integral) for expr in residuals) and mode=="numeric":
@@ -298,6 +314,16 @@ def solve_equations(data,parser,add,notes,error,add_graph):
             except NonlinearError:
                 mode="system"
     if mode=="linear":
+        if add_step:
+            try:
+                coeff_mat, const_vec = s.linear_eq_to_matrix(residuals, variables)
+                aug = coeff_mat.row_join(const_vec)
+                if aug.rows <= 6 and aug.cols <= 7:
+                    add_step("增广矩阵 [A | b]", aug)
+                    reduced, _ = aug.rref()
+                    add_step("增广矩阵行最简形", reduced)
+            except Exception:
+                pass
         answer=s.linsolve(residuals,variables)
         add("线性方程组解集",answer,numeric=False)
         if answer is s.EmptySet:
@@ -310,6 +336,22 @@ def solve_equations(data,parser,add,notes,error,add_graph):
     elif mode=="solve":
         if len(variables)!=1 or len(residuals)!=1:
             raise error("单变量符号求根接受一个方程和一个未知数；多元方程请选择自动或方程组求解。")
+        if add_step:
+            var = variables[0]
+            res = s.simplify(residuals[0])
+            add_step("标准形式 f(x) = 0", s.Eq(res, 0))
+            try:
+                poly = s.Poly(res, var)
+                if poly.degree() == 2:
+                    a_c, b_c, c_c = poly.all_coeffs()
+                    disc = s.simplify(b_c**2 - 4*a_c*c_c)
+                    add_step("二次方程判别式 Δ = b² − 4ac", disc)
+                if 2 <= poly.degree() <= 6:
+                    factored = s.factor(res)
+                    if factored != res and factored != s.expand(res):
+                        add_step("因式分解", s.Eq(factored, 0))
+            except Exception:
+                pass
         domain=s.S.Reals if data.get("domain","real")=="real" else s.S.Complexes
         answer=s.solveset(residuals[0],variables[0],domain=domain)
         add("解集",answer,numeric=False)

@@ -1,6 +1,6 @@
 # CAVEQIS MCP
 
-CAVEQIS 1.7.0 exposes its local math, unit conversion, date calculation, and graphing engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
+CAVEQIS 2.0.0 exposes its local math, unit conversion, date calculation, and graphing engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
 
 ## Windows, Linux, and macOS
 
@@ -37,7 +37,7 @@ The server listens on `127.0.0.1` with a randomly assigned port. Treat the beare
 
 ## Tools
 
-CAVEQIS 1.7.0 provides 12 read-only, schema-validated MCP tools:
+CAVEQIS 2.0.0 provides 12 read-only, schema-validated MCP tools (default English output with optional `"lang": "zh"` or `"en"`, background SymPy warmup in stdio mode, concurrent request queueing, and field-level parameter validation diagnostics):
 
 | Tool | Example arguments | Result |
 | --- | --- | --- |

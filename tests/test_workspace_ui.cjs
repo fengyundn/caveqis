@@ -5,7 +5,7 @@ const path = require("node:path");
 const {JSDOM} = require("jsdom");
 const root=path.resolve(__dirname,"..");
 
-function workspace({history=[],hash="",graph,android=false,desktop=false,userAgent}={}) {
+function workspace({history=[],hash="",graph,android=false,desktop=false,userAgent,calculate}={}) {
   const dom=new JSDOM(fs.readFileSync(path.join(root,"static/index.html"),"utf8"),{url:"http://127.0.0.1:8765/"+hash,runScripts:"outside-only",pretendToBeVisual:true});
   const {window}=dom, requests=[], windowOptions=[];
   if (desktop) window.CaveqisDesktop = {setWindowOptions:async (...options)=>windowOptions.push(options)};
@@ -14,8 +14,12 @@ function workspace({history=[],hash="",graph,android=false,desktop=false,userAge
   systemTheme.matches = false;
   window.matchMedia=query=>query==="(prefers-color-scheme: dark)" ? systemTheme : {matches:false};
   window.fetch=async(url,options)=>{
-    if (options) requests.push(JSON.parse(options.body));
-    return {json:async()=>options ? {ok:true,items:[{label:"result",text:"1",latex:"1"}],notes:[],...(graph ? {graph} : {})} : {ok:true,timeout:12}};
+    let parsed;
+    if (options) {
+      parsed = JSON.parse(options.body);
+      requests.push(parsed);
+    }
+    return {json:async()=>options ? (calculate ? calculate(parsed) : {ok:true,items:[{label:"result",text:"1",latex:"1"}],notes:[],...(graph ? {graph} : {})}) : {ok:true,timeout:12}};
   };
   window.localStorage.setItem("shuyan-history-v1",JSON.stringify(history));
   window.eval(fs.readFileSync(path.join(root,"static/math-input.js"),"utf8"));
@@ -849,7 +853,7 @@ test("macOS and iOS keep the coordinate plane and parameter sliders visible toge
   } finally {dom.window.close();}
 });
 
-test("sidebar check for updates auto-checks with GitHub version badges, Pre-Release toggle, V2rayNG-style modal, and about dialogs work",async()=>{
+test("sidebar check for updates auto-checks with GitHub version badges, Pre-Release toggle, scrollable update modal, and about dialogs work",async()=>{
   const opened = [];
   const checkArgs = [];
   const app=workspace({desktop:true,userAgent:"Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1"});
@@ -859,13 +863,13 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
       checkArgs.push(opts);
       return opts?.prerelease
         ? {
-            ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0-beta.1", releaseTag:"v1.8.0-beta.1",
-            releaseName:"CAVEQIS 1.8.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0-beta.1",
+            ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0-beta.1", releaseTag:"v2.1.0-beta.1",
+            releaseName:"CAVEQIS 2.1.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0-beta.1",
             prerelease:true, body:"### Highlights\n- Faster warmup\n- <script>alert(1)</script> safe text"
           }
         : {
-            ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0", releaseTag:"v1.8.0",
-            releaseName:"CAVEQIS 1.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0",
+            ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0", releaseTag:"v2.1.0",
+            releaseName:"CAVEQIS 2.1.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0",
             prerelease:false, body:"### What's New\n- Item A\n- Item B"
           };
     };
@@ -873,12 +877,12 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     const sidebarVersion = app.$("#sidebar-version-github");
     assert.ok(sidebarVersion);
     assert.ok(sidebarVersion.querySelector("svg.github-icon"));
-    assert.equal(app.$("#sidebar-bottom-version").textContent, "v1.7.0");
+    assert.equal(app.$("#sidebar-bottom-version").textContent, "v2.0.0");
     sidebarVersion.click();
     assert.equal(opened.at(-1), "https://github.com/fengyundn/caveqis");
 
     const updateBtn = app.$("#check-update-sidebar");
-    assert.match(updateBtn.textContent,/v1\.7\.0/);
+    assert.match(updateBtn.textContent,/v2\.0\.0/);
     const updateDialog = app.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
     updateDialog.close = () => { updateDialog.open = false; };
@@ -888,17 +892,17 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     assert.equal(updateDialog.open,true);
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, false);
-    assert.match(app.$("#update-title").textContent,/New version found: v1\.8\.0/);
+    assert.match(app.$("#update-title").textContent,/New version found: v2\.1\.0/);
     assert.match(app.$("#update-mode-subtitle").textContent,/Local update/);
     assert.equal(app.$("#update-notes-panel").hidden, false);
     assert.match(app.$("#update-notes-content").textContent,/Item A/);
     assert.equal(app.$("#update-cancel").hidden, false);
     assert.equal(app.$("#update-download-latest").hidden, false);
     app.$("#update-download-latest").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v1.8.0/CAVEQIS-Setup-1.8.0-win-x64.exe");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v2.1.0/CAVEQIS-Setup-2.1.0-win-x64.exe");
     assert.equal(app.$("#update-open-release").hidden,false);
     app.$("#update-open-release").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0");
 
     // Enable Pre-Release, close dialog, reopen dialog -> checks pre-releases and sanitizes Markdown notes.
     const preToggle = app.$("#update-prerelease");
@@ -911,20 +915,20 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, true);
-    assert.match(app.$("#update-title").textContent,/1\.8\.0-beta\.1/);
+    assert.match(app.$("#update-title").textContent,/2\.1\.0-beta\.1/);
     assert.equal(app.$("#update-prerelease-badge").hidden, false);
     assert.equal(app.$("#update-notes-content").querySelector("script"), null);
     assert.match(app.$("#update-notes-content").textContent, /<script>alert\(1\)<\/script>/);
 
     app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.7.0", latestVersion:"1.7.0", releaseTag:"v1.7.0",
-      releaseName:"CAVEQIS 1.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.7.0",
+      ok:true, currentVersion:"2.0.0", latestVersion:"2.0.0", releaseTag:"v2.0.0",
+      releaseName:"CAVEQIS 2.0.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.0.0",
       prerelease:false, body:""
     });
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(app.$("#update-download-latest").hidden,true);
-    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v1.7.0");
+    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v2.0.0");
 
     const aboutDialog = app.$("#about-dialog");
     aboutDialog.showModal = () => { aboutDialog.open = true; };
@@ -950,8 +954,8 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
   try {
     android.window.CaveqisPlatform.openExternal = url => androidOpened.push(url);
     android.window.CaveqisPlatform.checkUpdate = async () => ({
-      ok:true, currentVersion:"1.7.0", latestVersion:"1.8.0", releaseTag:"v1.8.0",
-      releaseName:"CAVEQIS 1.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v1.8.0",
+      ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0", releaseTag:"v2.1.0",
+      releaseName:"CAVEQIS 2.1.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0",
       prerelease:false, body:"- Android update notes"
     });
     const updateDialog = android.$("#update-dialog");
@@ -959,8 +963,9 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     android.$("#check-update-sidebar").click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(android.$("#update-download-latest").hidden, false);
+    assert.equal(android.$("#update-download-latest").hidden, false);
     android.$("#update-download-latest").click();
-    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v1.8.0/CAVEQIS-1.8.0-android.apk");
+    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v2.1.0/CAVEQIS-2.1.0-android-arm64-v8a.apk");
   } finally {android.close();}
 });
 
@@ -991,7 +996,7 @@ test("mobile keypad prevents double input before focusing input, defaults to inp
   } finally {android.close();}
 });
 
-test("graph parameter sliders support Desmos-style auto-play bounce and auto-pause cleanly",async()=>{
+test("graph parameter sliders support auto-play bounce and auto-pause cleanly",async()=>{
   const app = workspace({hash:"#graph"});
   try {
     const library = app.$("#graph-library");
@@ -1107,4 +1112,91 @@ test("history supports search, pinning, single-item deletion, and up to 50 entri
     app.$('[data-history-delete="5"]').click();
     assert.equal(app.$("#history-count").textContent, "11");
   } finally {app.close();}
+});
+
+test("v2.0.0 UX: Ans chaining, live preview, matrix grid mode, steps panel, slider speed/bounds, and mobile keypad collapse", async () => {
+  const sentBodies = [];
+  const app = workspace({
+    calculate: (body) => {
+      sentBodies.push(body);
+      if (body.expression === "1/2 + 1/3") {
+        return {
+          ok: true,
+          items: [{ label: "计算结果", text: "5/6", latex: "\\frac{5}{6}" }],
+          steps: [
+            { label: "原表达式", text: "1/2 + 1/3", latex: "\\frac{1}{2} + \\frac{1}{3}" },
+            { label: "化简结果", text: "5/6", latex: "\\frac{5}{6}" },
+          ],
+          notes: [],
+        };
+      }
+      return { ok: true, items: [{ label: "计算结果", text: "5/3", latex: "\\frac{5}{3}" }], notes: [] };
+    },
+  });
+  try {
+    // 1. Live KaTeX preview appears when typing expression.
+    const expr = app.$("#expression");
+    expr.value = "1/2 + 1/3";
+    expr.dispatchEvent(new app.window.Event("input", { bubbles: true }));
+    assert.equal(app.$("#expression-preview").hidden, false);
+
+    // 2. Submit -> steps panel renders + Use in input appears + Ans saved.
+    app.$("#calculation-form").dispatchEvent(new app.window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((r) => setImmediate(r));
+    assert.ok(app.$(".result-steps"));
+    assert.equal(app.window.document.querySelectorAll(".result-step-item").length, 2);
+    assert.equal(app.$("#use-result-input").hidden, false);
+    assert.equal(JSON.parse(app.window.localStorage.getItem("caveqis-last-ans")), "5/6");
+
+    // 3. Ans substitution in subsequent calculation.
+    expr.value = "2*Ans";
+    app.$("#calculation-form").dispatchEvent(new app.window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sentBodies.at(-1).expression, "2*(5/6)");
+
+    // 4. Use in input loads latest result into expression.
+    app.$("#use-result-input").click();
+    assert.equal(expr.value, "5/3");
+
+    // 5. Matrix visual grid mode syncs with textarea.
+    app.$("#calculation-type").value = "matrix";
+    app.$("#calculation-type").dispatchEvent(new app.window.Event("change", { bubbles: true }));
+    app.$('[data-template="2"][data-matrix="A"]').click();
+    app.$('[data-matrix-grid-toggle="A"]').click();
+    assert.equal(app.$("#matrixA").hidden, true);
+    assert.equal(app.$("#matrix-grid-A").hidden, false);
+    const cell00 = app.$('#matrix-grid-A .matrix-grid-cell[data-r="0"][data-c="0"]');
+    cell00.value = "99";
+    cell00.dispatchEvent(new app.window.Event("input", { bubbles: true }));
+    assert.match(app.$("#matrixA").value, /^99, 2/);
+
+    // 6. Graph slider speed, mode, and custom bounds controls.
+    app.$('[data-category="graph"]').click();
+    const rowInput = app.$("#graph-rows .graph-formula");
+    rowInput.value = "y = a*x";
+    rowInput.dispatchEvent(new app.window.Event("input", { bubbles: true }));
+    const speedBtn = app.$('[data-slider-speed="a"]');
+    assert.equal(speedBtn.textContent, "1×");
+    speedBtn.click();
+    assert.equal(speedBtn.textContent, "2×");
+    const modeBtn = app.$('[data-slider-mode="a"]');
+    assert.equal(modeBtn.textContent, "⇄");
+    modeBtn.click();
+    assert.equal(modeBtn.textContent, "↻");
+    const cfgBtn = app.$('[data-slider-config="a"]');
+    cfgBtn.click();
+    assert.equal(app.$('[data-slider-bounds="a"]').hidden, false);
+  } finally { app.close(); }
+
+  // 7. Mobile virtual keypad collapse toggle.
+  const mobile = workspace({ android: true });
+  try {
+    const pad = mobile.$('[data-for="expression"]');
+    const collapseBtn = mobile.$('[data-keypad-collapse="expression"]');
+    assert.ok(collapseBtn);
+    assert.equal(pad.classList.contains("is-collapsed"), false);
+    collapseBtn.click();
+    assert.equal(pad.classList.contains("is-collapsed"), true);
+    assert.equal(collapseBtn.getAttribute("aria-expanded"), "false");
+  } finally { mobile.close(); }
 });
