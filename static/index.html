@@ -46,7 +46,7 @@
         </div>
       </div>
       <span class="splash-title">CAVEQIS</span>
-      <span class="splash-version">v1.7.0</span>
+      <span class="splash-version">v2.0.0</span>
       <div class="splash-beam"><span></span></div>
     </div>
   </div>
@@ -65,14 +65,14 @@
       <button type="button" class="nav-item" data-category="graph"><span class="nav-icon" aria-hidden="true">⌁</span><span data-text="图表">Graphing</span></button>
       <button type="button" class="nav-item" id="help-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">?</span><span data-text="使用指南">Guide</span></button>
       <button type="button" class="nav-item" data-category="settings"><span class="nav-icon" aria-hidden="true">⚙</span><span data-text="设置">Settings</span></button>
-      <button type="button" class="nav-item nav-item-update" id="check-update-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">↻</span><span data-text="更新检查">Updates</span><span class="nav-version-badge">v1.7.0</span></button>
+      <button type="button" class="nav-item nav-item-update" id="check-update-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">↻</span><span data-text="更新检查">Updates</span><span class="nav-version-badge">v2.0.0</span></button>
       <button type="button" class="nav-item" id="about-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">ⓘ</span><span data-text="关于">About</span></button>
     </nav>
     <div class="sidebar-bottom">
       <div class="sidebar-bottom-engine"><span class="engine-dot"></span><span data-text="由 SymPy 提供计算支持">Powered by SymPy</span></div>
-      <button type="button" class="sidebar-version-link github-version-badge" id="sidebar-version-github" aria-label="GitHub v1.7.0" title="GitHub">
+      <button type="button" class="sidebar-version-link github-version-badge" id="sidebar-version-github" aria-label="GitHub v2.0.0" title="GitHub">
         <svg class="github-icon" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        <span id="sidebar-bottom-version">v1.7.0</span>
+        <span id="sidebar-bottom-version">v2.0.0</span>
       </button>
     </div>
   </aside>
@@ -100,7 +100,7 @@
           </section>
 
           <section class="card result-card" id="result-card" aria-labelledby="result-title" aria-busy="false">
-            <div class="card-heading"><h2 id="result-title"><span class="heading-square result-square"></span><span data-text="结果">Result</span></h2><div class="result-tools"><span class="elapsed" id="elapsed"></span><button type="button" class="text-button" id="send-result-graph" data-text="发送到图表" hidden>Send to graph</button><button type="button" class="text-button" id="copy-result" data-text="复制结果" hidden>Copy result</button></div></div>
+            <div class="card-heading"><h2 id="result-title"><span class="heading-square result-square"></span><span data-text="结果">Result</span></h2><div class="result-tools"><span class="elapsed" id="elapsed"></span><button type="button" class="text-button" id="use-result-input" data-text="填入输入框" hidden>Use in input</button><button type="button" class="text-button" id="send-result-graph" data-text="发送到图表" hidden>Send to graph</button><button type="button" class="text-button" id="copy-result" data-text="复制结果" hidden>Copy result</button></div></div>
             <div id="result-content" role="status" aria-live="polite"></div>
           </section>
         </div>
@@ -108,7 +108,7 @@
         <aside class="support-column">
           <section class="card examples-card"><div class="card-heading"><h2 data-text="试试这些">Try these</h2></div><p class="support-intro" data-text="点击示例填入各输入框">Click an example to fill the input fields.</p><div id="examples"></div></section>
           <section class="card syntax-card"><div class="card-heading"><h2 data-text="输入小贴士">Input tips</h2><span class="syntax-symbol" aria-hidden="true">{ }</span></div><div id="syntax-tips"></div><button type="button" class="full-guide" id="help-syntax" data-text="查看输入指南">View input guide</button></section>
-          <section class="card history-card"><div class="card-heading"><h2><span data-text="最近计算">Recent calculations</span> <span class="history-count" id="history-count">0</span></h2><button type="button" class="text-button" id="clear-history" data-text="清空">Clear</button></div><div class="history-search-wrap" id="history-search-wrap" hidden><input id="history-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="搜索历史记录…" data-aria="搜索历史记录" placeholder="Search history…" aria-label="Search history"></div><div id="history-list"></div><p class="history-footer" data-text="历史仅保存在当前设备">History is saved locally on this device.</p></section>
+          <section class="card history-card"><div class="card-heading"><h2><span data-text="最近计算">Recent calculations</span> <span class="history-count" id="history-count">0</span></h2><div class="history-header-actions"><button type="button" class="text-button" id="export-history" data-text="导出">Export</button><button type="button" class="text-button" id="import-history" data-text="导入">Import</button><input id="import-history-file" type="file" accept=".json,application/json" hidden><button type="button" class="text-button" id="clear-history" data-text="清空">Clear</button></div></div><div class="history-search-wrap" id="history-search-wrap" hidden><input id="history-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="搜索历史记录…" data-aria="搜索历史记录" placeholder="Search history…" aria-label="Search history"></div><div id="history-list"></div><p class="history-footer" data-text="历史仅保存在当前设备">History is saved locally on this device.</p></section>
         </aside>
       </div>
 
@@ -362,7 +362,7 @@
           <h2 id="update-title" data-text="检查更新">Check for updates</h2>
           <span id="update-prerelease-badge" class="update-prerelease-badge" hidden>Pre-Release</span>
         </div>
-        <p class="sheet-subtitle" id="update-version-subtitle"><span data-text="当前版本">Current version</span> <span class="github-version-badge"><svg class="github-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><strong id="update-current-version">v1.7.0</strong></span></p>
+        <p class="sheet-subtitle" id="update-version-subtitle"><span data-text="当前版本">Current version</span> <span class="github-version-badge"><svg class="github-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><strong id="update-current-version">v2.0.0</strong></span></p>
         <p class="update-mode-subtitle" id="update-mode-subtitle" hidden></p>
       </div>
       <button type="button" class="icon-button" id="close-update" aria-label="Close" data-aria="关闭">✕</button>

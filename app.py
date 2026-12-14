@@ -263,7 +263,7 @@ def preview_android_shell():
   <meta charset="UTF-8">
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAVEQIS 1.7.0 · Android 实时预览</title>
+  <title>CAVEQIS 2.0.0 · Android 实时预览</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
@@ -285,7 +285,7 @@ def preview_android_shell():
 <body>
   <div class="stage">
     <div class="toolbar">
-      <span><strong>CAVEQIS 1.7.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <span><strong>CAVEQIS 2.0.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
       <a class="pill" href="/">切换到桌面版视图</a>
       <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+滑块</a>
       <a class="pill" href="/?platform=android#settings" target="android-frame">直接看设置</a>
@@ -302,7 +302,7 @@ def preview_android_shell():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="1.7.0")
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="2.0.0")
 
 
 def _is_allowed_repo_url(raw: str) -> bool:
@@ -329,21 +329,31 @@ def _release_asset_urls(tag: str, assets=None) -> dict:
     defaults = {
         "windows": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-Setup-{ver}-win-x64.exe",
         "linux": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-linux-amd64.deb",
+        "linux_arm64": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-linux-arm64.deb",
         "macos": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-macos-arm64.dmg",
-        "android": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-android.apk",
+        "android": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-android-arm64-v8a.apk",
+        "android_x86_64": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-android-x86_64.apk",
         "ios": f"https://github.com/fengyundn/caveqis/releases/download/{encoded_tag}/CAVEQIS-{ver}-ios.ipa",
     }
-    extensions = {"windows": ".exe", "linux": ".deb", "macos": ".dmg", "android": ".apk", "ios": ".ipa"}
+    matchers = {
+        "windows": lambda n: n.endswith(".exe"),
+        "linux": lambda n: n.endswith(".deb") and "arm64" not in n,
+        "linux_arm64": lambda n: n.endswith(".deb") and "arm64" in n,
+        "macos": lambda n: n.endswith(".dmg"),
+        "android": lambda n: n.endswith(".apk") and ("arm64-v8a" in n or "x86_64" not in n),
+        "android_x86_64": lambda n: n.endswith(".apk") and "x86_64" in n,
+        "ios": lambda n: n.endswith(".ipa"),
+    }
     result = {k: v for k, v in defaults.items() if _is_allowed_repo_url(v)}
     if isinstance(assets, list):
-        for platform, ext in extensions.items():
+        for platform_key, matcher in matchers.items():
             for asset in assets:
                 if not isinstance(asset, dict):
                     continue
                 name = str(asset.get("name") or "").lower()
                 url = str(asset.get("browser_download_url") or "")
-                if name.endswith(ext) and _is_allowed_repo_url(url):
-                    result[platform] = url
+                if matcher(name) and _is_allowed_repo_url(url):
+                    result[platform_key] = url
                     break
     return result
 
@@ -439,7 +449,7 @@ def check_update():
     if not allowed:
         return jsonify(ok=False, error="检查更新过于频繁，请稍后再试。"), 429
 
-    current_version = "1.7.0"
+    current_version = "2.0.0"
     user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
@@ -566,9 +576,11 @@ def calculate():
     if not allowed:
         return jsonify(ok=False, error="计算较频繁，请稍后再试（每分钟最多 40 次）。"), 429
     try:
-        worker = _WORKER_POOL.get_nowait()
+        worker = _WORKER_POOL.get(timeout=min(4.0, TIMEOUT / 2))
     except queue.Empty:
-        return jsonify(ok=False, error="当前有计算正在进行，请稍后重试。"), 429
+        lang = data.get("lang") if isinstance(data, dict) else None
+        msg = "Another calculation is currently running; please try again shortly." if lang == "en" else "当前有计算正在进行，请稍后重试。"
+        return jsonify(ok=False, error=msg), 429
     started = time.perf_counter()
     try:
         status, answer = worker.execute(data, TIMEOUT)

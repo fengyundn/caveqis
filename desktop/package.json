@@ -1,14 +1,15 @@
 {
   "name": "caveqis",
   "productName": "CAVEQIS",
-  "version": "1.7.0",
+  "version": "2.0.0",
   "private": true,
   "description": "CAVEQIS offline mathematical toolbox",
   "homepage": "https://github.com/fengyundn/caveqis",
   "main": "main.cjs",
   "scripts": {
     "build:win": "electron-builder --win nsis --x64 --publish never",
-    "build:linux": "electron-builder --linux deb --x64 --publish never",
+    "build:linux": "electron-builder --linux deb AppImage --x64 --publish never",
+    "build:linux:arm64": "electron-builder --linux deb AppImage --arm64 --publish never",
     "build:mac": "electron-builder --mac dir --publish never"
   },
   "devDependencies": {

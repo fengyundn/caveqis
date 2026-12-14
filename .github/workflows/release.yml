@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish GitHub Release for v1.7.0'
+        description: 'Publish GitHub Release for v2.0.0'
         type: boolean
         default: false
 
@@ -62,16 +62,43 @@ jobs:
         with: { node-version: '24' }
       - uses: actions/setup-python@v5
         with: { python-version: '3.14' }
-      - name: Install Debian packaging tools
+      - name: Install Linux packaging tools (amd64)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd
-      - name: Build Linux .deb package
+          sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd libfuse2t64 || \
+            sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd
+      - name: Build Linux amd64 .deb & AppImage
         run: bash desktop/build-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-deb
-          path: desktop/dist/CAVEQIS-*-linux-amd64.deb
+          name: linux-amd64
+          path: |
+            desktop/dist/CAVEQIS-*-linux-amd64.deb
+            desktop/dist/CAVEQIS-*-linux-*.AppImage
+
+  linux-arm64:
+    if: github.event_name != 'pull_request'
+    needs: tests
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.14' }
+      - name: Install Linux packaging tools (arm64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd libfuse2t64 || \
+            sudo apt-get install -y --no-install-recommends fakeroot xz-utils zstd
+      - name: Build Linux arm64 .deb & AppImage
+        run: bash desktop/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64
+          path: |
+            desktop/dist/CAVEQIS-*-linux-arm64.deb
+            desktop/dist/CAVEQIS-*-linux-arm64.AppImage
 
   android:
     if: github.event_name != 'pull_request'
@@ -87,7 +114,7 @@ jobs:
         with: { python-version: '3.14' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-      - name: Build Android APK
+      - name: Build Android Split APKs (arm64-v8a & x86_64)
         env:
           CAVEQIS_ANDROID_KEYSTORE_B64: ${{ secrets.CAVEQIS_ANDROID_KEYSTORE_B64 }}
           CAVEQIS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.CAVEQIS_ANDROID_KEYSTORE_PASSWORD }}
@@ -100,9 +127,8 @@ jobs:
             echo "$CAVEQIS_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/caveqis.p12
             export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis.p12
             gradle -p android :app:assembleRelease --no-daemon
-            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.7.0-android.apk
           else
-            # Free self-signed release keystore so the APK is directly installable.
+            # Fallback self-signed keystore when repository secrets are not configured.
             keytool -genkeypair -v -keystore /tmp/caveqis-ephemeral.p12 -storetype PKCS12 \
               -alias caveqis -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass caveqis-release -keypass caveqis-release \
@@ -110,12 +136,13 @@ jobs:
             export CAVEQIS_ANDROID_KEYSTORE=/tmp/caveqis-ephemeral.p12
             export CAVEQIS_ANDROID_KEYSTORE_PASSWORD=caveqis-release
             gradle -p android :app:assembleRelease --no-daemon
-            cp android/app/build/outputs/apk/release/app-release.apk android/dist/CAVEQIS-1.7.0-android.apk
           fi
+          cp android/app/build/outputs/apk/arm64/release/app-arm64-release.apk android/dist/CAVEQIS-2.0.0-android-arm64-v8a.apk
+          cp android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk android/dist/CAVEQIS-2.0.0-android-x86_64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: android/dist/CAVEQIS-*-android.apk
+          path: android/dist/CAVEQIS-*-android-*.apk
 
   macos:
     if: github.event_name != 'pull_request'
@@ -154,7 +181,7 @@ jobs:
 
   release:
     if: github.event_name != 'pull_request'
-    needs: [windows, linux, android, macos, ios]
+    needs: [windows, linux, linux-arm64, android, macos, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,37 +198,38 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: caveqis-1.7.0-all-platforms
+          name: caveqis-2.0.0-all-platforms
           path: release-assets/*
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+      - name: Publish GitHub Release (manual opt-in only)
+        if: inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [[ "$tag" != v* ]]; then tag="v1.7.0"; fi
+          if [[ "$tag" != v* ]]; then tag="v2.0.0"; fi
           ver="${tag#v}"
           cat > /tmp/release-notes.md <<EOF
           ### What's New in CAVEQIS ${ver}
 
-          - **Instant First Calculation (SymPy Startup Warmup):** Preloads SymPy in the background right after launch across all 5 platforms and Docker/Web — using a single persistent warm worker subprocess on desktop/web (with cache cleanup, periodic recycling, and hard timeout protection), single-threaded background warmup on Android, and startup warmup inside the iOS Pyodide worker.
-          - **Mobile No-Popup Custom Keyboard & Double-Input Fix:** Fixed the critical keypad double-input bug on touch devices before tapping the input field; keypad-equipped inputs on mobile now default to \`inputmode="none"\` with a visible caret and a one-tap **⌨ System keyboard** toggle plus native keyboard dismissal on Android and iOS.
-          - **Pre-Release Toggle & V2rayNG-style Update Modal:** Added a persisted **Pre-Release** switch in **Updates** across all 5 platforms, SemVer 2.0 pre-release comparison, and a V2rayNG-style update modal featuring a fixed header, scrollable GitHub Release changelog, and fixed bottom-right **Cancel** / **Update now** actions.
-          - **Desmos-style Graph Parameter Auto-Play:** Added a **▶ / ⏸** auto-play bounce button to every graphing parameter slider for smooth left-to-right-to-left animation.
-          - **Expanded Local MCP Server (12 Tools):** Added dedicated ergonomic MCP tools for \`evaluate_expression\`, \`calculus\`, \`matrix\`, \`determinant\`, \`solve_matrix_equation\`, \`batch_calculate\`, \`convert_units\`, \`date_calculate\`, \`list_capabilities\`, and enhanced \`prepare_graph\` (supporting sliders, viewport, ranges, and title) alongside \`calculate\` and \`solve\`.
+          - **Smarter MCP Server for AI Agents:** Added explicit category/operation enums and descriptions, field-level validation diagnostics, background SymPy warmup in stdio mode, default English output with optional \`lang\` (\`en\` / \`zh\`), faster non-tracing CPython timeout watchdog, and concurrent request queueing.
+          - **Calculator UX Upgrades:** Added \`Ans\` result chaining & one-click **Use in input**, live KaTeX formula preview, interactive matrix grid editor (1×1–8×8), collapsible key intermediate steps, history JSON export/import backup, and mobile collapsible virtual keypads.
+          - **Interactive Graph Slider Controls:** Added \`0.5× / 1× / 2×\` animation speed, bounce/loop mode toggle, and per-slider custom min/max/step bounds.
+          - **Expanded Platform Packaging & Fixes:** Dynamic free loopback port on desktop (no port conflict), Linux default quit-on-close, Linux \`amd64\` + \`arm64\` (\`.deb\` & \`.AppImage\`), Android split APKs (\`arm64-v8a\` & \`x86_64\`) signed with the same release key, and queued Docker/Web worker pool.
 
           ### Downloads
 
           Choose an installer from **Assets**.
 
           - **Windows 10 and 11 (x64):** \`CAVEQIS-Setup-${ver}-win-x64.exe\`
-          - **Linux (amd64):** \`CAVEQIS-${ver}-linux-amd64.deb\`
+          - **Linux (amd64):** \`CAVEQIS-${ver}-linux-amd64.deb\` or \`CAVEQIS-${ver}-linux-x86_64.AppImage\`
+          - **Linux (arm64):** \`CAVEQIS-${ver}-linux-arm64.deb\` or \`CAVEQIS-${ver}-linux-arm64.AppImage\`
           - **macOS 12+ (Apple Silicon, ad-hoc signed):** \`CAVEQIS-${ver}-macos-arm64.dmg\`
-          - **Android 7+ (arm64 / x86-64):** \`CAVEQIS-${ver}-android.apk\`
+          - **Android 7+ (arm64-v8a):** \`CAVEQIS-${ver}-android-arm64-v8a.apk\`
+          - **Android 7+ (x86_64):** \`CAVEQIS-${ver}-android-x86_64.apk\`
           - **iOS 15+ (arm64, ad-hoc signed):** \`CAVEQIS-${ver}-ios.ipa\`
-          - **Docker (Linux amd64 browser edition):** \`docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:${ver}\`
+          - **Docker (Linux amd64 / arm64):** \`docker run --rm -p 127.0.0.1:8765:8765 fengyundn/caveqis:${ver}\`
 
-          Use \`SHA256SUMS.txt\` in Assets to verify your download. The Windows installer is unsigned; macOS uses free ad-hoc signing (on first launch, open **System Settings → Privacy & Security → Open Anyway**); iOS uses free ad-hoc signing and can be sideloaded with **SideStore** (recommended with iOS Shortcuts for automatic 7-day refresh), **AltStore**, **Sideloadly**, or **TrollStore** (on supported iOS versions).
+          Verify downloads using \`SHA256SUMS.txt\`.
           EOF
           title="CAVEQIS ${ver} — Windows, Linux, macOS, Android, and iOS"
           if gh release view "$tag" >/dev/null 2>&1; then

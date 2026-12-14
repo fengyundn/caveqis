@@ -17,3 +17,10 @@ ios/CAVEQIS.xcodeproj/
 ios/CAVEQIS/Web/
 ios/CAVEQIS/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 .idea/
+*.p12
+*.jks
+*.keystore
+*.dpapi
+*.pem
+*.key
+

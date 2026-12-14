@@ -14,4 +14,9 @@ npm ci --no-audit --no-fund
 "$python" -m PyInstaller --noconfirm --onedir --name caveqis-engine \
     --paths "$root" --add-data "$root/static:static" --exclude-module PIL \
     --specpath .build --workpath .build/pyinstaller --distpath .build/engine engine_entry.py
-npm run build:linux
+arch="$(uname -m)"
+if [[ "$arch" == "aarch64" || "$arch" == "arm64" ]]; then
+    npm run build:linux:arm64
+else
+    npm run build:linux
+fi
