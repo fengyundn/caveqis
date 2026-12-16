@@ -589,6 +589,7 @@ body.dark {
 
 /* Frosted Liquid Glass Sidebar (Crystal Light & Obsidian Dark) */
 .sidebar {
+  z-index: 90;
   background: var(--sidebar-glass);
   color: var(--sidebar-text);
   backdrop-filter: blur(30px) saturate(210%);
@@ -743,7 +744,7 @@ body.dark .sidebar-bottom {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 15;
+  z-index: 30;
   height: auto;
   min-height: 70px;
   padding: calc(10px + env(safe-area-inset-top, 0px)) 36px 10px;
@@ -3047,11 +3048,11 @@ body.dark .update-prerelease-badge {
   .graph-workspace .graph-chart-card,
   .geometry-workspace .geo-canvas-card {
     position: sticky;
-    top: 4px;
-    z-index: 22;
+    top: 74px;
+    z-index: 12;
   }
   .graph-workspace .graph-stage,
   .geometry-workspace .geo-stage {
-    height: clamp(200px, 38dvh, 330px);
+    height: clamp(185px, 34dvh, 300px);
   }
 }
