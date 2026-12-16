@@ -223,7 +223,7 @@ function parseGraphNumber(source, definitions) {
       position += name[0].length;
       continue;
     }
-    if ("+-*/^(),![]".includes(rest[0])) {
+    if ("+-*/^(),![]%".includes(rest[0])) {
       tokens.push({kind:rest[0],value:rest[0]});
       position++;
       continue;
@@ -321,12 +321,16 @@ function parseGraphNumber(source, definitions) {
     if (take("+")) return unary();
     if (take("-")) { const right = unary(); return scope => -right(scope); }
     let left = atom();
-    while (take("!")) {
+    while (peek() === "!" || peek() === "%") {
       const inner = left;
-      left = scope => {
-        const n = inner(scope);
-        return graphFactorials[n] ?? NaN;
-      };
+      if (take("!")) {
+        left = scope => {
+          const n = inner(scope);
+          return graphFactorials[n] ?? NaN;
+        };
+      } else if (take("%")) {
+        left = scope => inner(scope) / 100;
+      }
     }
     if (!take("^")) return left;
     const right = unary();

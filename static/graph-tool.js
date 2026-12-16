@@ -8,12 +8,16 @@ const graphSettings = {...graphRangeDefaults};
 const graphView = {...graphViewDefaults};
 const graphSliderValues = {};
 const graphSliderMeta = {};
-const GRAPH_SLIDER_SPEEDS = [0.5, 1, 2];
+const GRAPH_SLIDER_SPEEDS = [0.05, 0.1, 0.15, 0.2, 0.35, 0.5, 0.75, 1, 1.5, 2, 3.5, 5, 7.5, 10, 15, 20];
+let graphMode = "2d";
+const graphView3D = typeof graph3DViewDefaults === "object" ? {...graph3DViewDefaults} : {yaw:0.72,pitch:0.48,range:5,zoom:1,wireframe:true,extrude2d:false};
+let graph3DAutoRotate = false, graph3DAutoFrame = null, graph3DAutoLast = 0;
 let graphRows, graphCompiled, graphFrame, graphGeometry, graphViewport;
 let graphSequence = 0, graphDrag = null, graphCursor = null;
 let lastSliderKeys = "";
 let graphActiveRow, graphKeyboardGroup = "basic", graphGalleryGroup = "all", graphBeforeLoad;
-let graphSaveTimer, graphRefineTimer, graphMoving = false, graphTableValues = [];
+let graphSaveTimer, graphRefineTimer, graphMoving = false, graphTableValues = [], graphTableHeaders = [];
+let graphTableEntries = [{x:"-2",y:"0"},{x:"-1",y:"0"},{x:"0",y:"0"},{x:"1",y:"0"},{x:"2",y:"0"}];
 let graphLandmarks = [], graphLandmarkSelection = null;
 let graphTitle = "";
 const graphPointers = new Map();
@@ -28,8 +32,8 @@ function makeGraphRow(text="", visible=true) {
 
 function graphSnapshot() {
   return {
-    version:graphStateVersion,title:graphTitle,
-    rows:graphRows.map(({text,visible})=>({text,visible})),sliders:{...graphSliderValues},view:{...graphView},
+    version:graphStateVersion,title:graphTitle,mode:graphMode,
+    rows:graphRows.map(({text,visible})=>({text,visible})),sliders:{...graphSliderValues},view:{...graphView},view3d:{...graphView3D},
     settings:{...graphSettings},options:Object.fromEntries(["grid","intersections","trace"].map(key=>[key,graphElement("graph-"+key).checked])),
   };
 }
@@ -50,12 +54,85 @@ function graphColor(index, dark=document.body.classList.contains("dark")) {
   return palette[index%palette.length];
 }
 
+function syncGraphModeUI() {
+  const is3D = graphMode === "3d";
+  const btn2d = graphElement("graph-mode-2d");
+  const btn3d = graphElement("graph-mode-3d");
+  if (btn2d) {
+    btn2d.classList.toggle("active", !is3D);
+    btn2d.setAttribute("aria-pressed", String(!is3D));
+  }
+  if (btn3d) {
+    btn3d.classList.toggle("active", is3D);
+    btn3d.setAttribute("aria-pressed", String(is3D));
+  }
+  const titleSpan = graphElement("graph-chart-title")?.querySelector("[data-text]");
+  if (titleSpan) titleSpan.textContent = tr(is3D ? "三维空间" : "坐标平面");
+  const hint = graphElement("graph-navigation-hint");
+  if (hint) hint.textContent = tr(is3D ? "拖动旋转视角，可用滚轮或双指缩放" : "拖动平移，可用滚轮或双指缩放");
+  const controls3d = graphElement("graph-3d-controls");
+  if (controls3d) controls3d.hidden = !is3D;
+  const wf = graphElement("graph-3d-wireframe");
+  if (wf) wf.setAttribute("aria-pressed", String(graphView3D.wireframe !== false));
+  const ex = graphElement("graph-3d-extrude");
+  if (ex) ex.setAttribute("aria-pressed", String(Boolean(graphView3D.extrude2d)));
+  const ar = graphElement("graph-3d-autorotate");
+  if (ar) ar.setAttribute("aria-pressed", String(Boolean(graph3DAutoRotate)));
+  const cursorLayer = graphElement("graph-cursor-layer");
+  if (cursorLayer) cursorLayer.hidden = is3D;
+  const pointLabel = graphElement("graph-point-label");
+  if (pointLabel && is3D) pointLabel.hidden = true;
+  const landmarkField = graphElement("graph-landmark-field");
+  if (landmarkField && is3D) landmarkField.hidden = true;
+}
+
+function stopGraph3DAutoRotate() {
+  graph3DAutoRotate = false;
+  if (graph3DAutoFrame !== null) {
+    cancelAnimationFrame(graph3DAutoFrame);
+    graph3DAutoFrame = null;
+    graph3DAutoLast = 0;
+  }
+  const ar = graphElement("graph-3d-autorotate");
+  if (ar) { ar.classList.remove("active"); ar.setAttribute("aria-pressed", "false"); }
+}
+
+function stepGraph3DAutoRotate(ts) {
+  graph3DAutoFrame = null;
+  if (!graph3DAutoRotate || graphMode !== "3d" || graphElement("graph-panel").hidden || document.hidden) {
+    stopGraph3DAutoRotate();
+    return;
+  }
+  const dt = graph3DAutoLast ? Math.min(0.08, (ts - graph3DAutoLast) / 1000) : 1 / 60;
+  graph3DAutoLast = ts;
+  graphView3D.yaw = (graphView3D.yaw + 0.55 * dt) % (Math.PI * 2);
+  drawGraph();
+  if (graph3DAutoRotate) graph3DAutoFrame = requestAnimationFrame(stepGraph3DAutoRotate);
+}
+
+function setGraphMode(nextMode) {
+  const mode = nextMode === "3d" ? "3d" : "2d";
+  if (graphMode === mode) { syncGraphModeUI(); return; }
+  graphMode = mode;
+  if (mode === "2d") stopGraph3DAutoRotate();
+  if (mode === "3d") {
+    graphKeyboardGroup = "space3d";
+  } else if (graphKeyboardGroup === "space3d") {
+    graphKeyboardGroup = "basic";
+  }
+  syncGraphModeUI();
+  renderGraphKeyboard();
+  renderGraphRows();
+  compileGraph();
+}
+
 function renderGraphTool() {
   if (!graphRows) {
     const saved = graphStateFrom(storage.get("shuyan-graph-v1",{}));
     if (saved) setGraphState(saved);
     else graphRows = graphDefaults.map(text=>makeGraphRow(text));
   }
+  syncGraphModeUI();
   renderGraphRanges();
   renderGraphRows();
   renderGraphKeyboard();
@@ -68,7 +145,7 @@ function renderGraphRows(focusId) {
   container.innerHTML = graphRows.map((row,index)=>`<div class="graph-row" data-graph-row="${row.id}">
     <div class="graph-row-controls">
       <button type="button" class="graph-visibility" data-graph-action="toggle" aria-label="${tr("显示或隐藏表达式")} ${index+1}" aria-pressed="${row.visible}"><span></span></button>
-      <input type="text" class="graph-formula mono" value="${escapeHTML(row.text)}" maxlength="${graphTextLimit}" placeholder="y = sin(x)" autocomplete="off" spellcheck="false" data-virtual-keypad="true" data-system-keyboard="false" ${mobileMode ? 'inputmode="none"' : ""} aria-label="${tr("表达式")} ${index+1}" aria-describedby="graph-row-error-${row.id}">
+      <input type="text" class="graph-formula mono" value="${escapeHTML(row.text)}" maxlength="${graphTextLimit}" placeholder="${graphMode==="3d" ? "z = sin(sqrt(x²+y²))" : "y = sin(x)"}" autocomplete="off" spellcheck="false" data-virtual-keypad="true" data-system-keyboard="false" ${mobileMode ? 'inputmode="none"' : ""} aria-label="${tr("表达式")} ${index+1}" aria-describedby="graph-row-error-${row.id}">
       <button type="button" class="graph-remove" data-graph-action="remove" aria-label="${tr("删除表达式")} ${index+1}">×</button>
     </div><p id="graph-row-error-${row.id}" class="graph-row-error"></p>
   </div>`).join("");
@@ -172,11 +249,18 @@ function graphKeyboardClick(event) {
 
 function drawGraphExample(canvas, example) {
   if (!canvas.clientWidth) return;
+  const dark = document.body.classList.contains("dark");
+  if (example.group === "surface3d" && typeof compileGraph3DRows === "function" && typeof drawGraph3D === "function") {
+    const compiled = compileGraph3DRows(example.rows.map(text => ({ text, visible: true })));
+    const scope = Object.assign(Object.create(null), Object.fromEntries(compiled.bindings), example.params);
+    const previewView = { ...graph3DViewDefaults, range: example.range3d ?? 5, wireframe: false };
+    drawGraph3D(canvas, compiled, scope, previewView, { ...graphRangeDefaults, ...example.settings }, { grid: true }, dark, true);
+    return;
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const {width,height} = canvas;
   const view = graphProjection(width,height,{x:example.x ?? 0,y:example.y ?? 0,span:example.span});
-  const dark = document.body.classList.contains("dark");
   ctx.strokeStyle = dark ? "#343b54" : "#e9eaf3";
   ctx.beginPath();
   for (let x=0;x<=width;x+=16) { ctx.moveTo(x,0); ctx.lineTo(x,height); }
@@ -197,8 +281,13 @@ function drawGraphExample(canvas, example) {
   });
 }
 
+function allGraphExamplesList() {
+  return typeof graphExamples3D !== "undefined" ? [...graphExamples, ...graphExamples3D] : graphExamples;
+}
+
 function renderGraphExamples() {
-  const examples = graphExamples.filter(example=>graphGalleryGroup==="all" || example.group===graphGalleryGroup);
+  const pool = allGraphExamplesList();
+  const examples = pool.filter(example=>graphGalleryGroup==="all" ? example.group!=="surface3d" : example.group===graphGalleryGroup);
   const grid = graphElement("graph-example-grid");
   grid.replaceChildren(...examples.map(example=>{
     const card = document.createElement("button");
@@ -223,8 +312,11 @@ function renderGraphExamples() {
   examples.forEach((example,i)=>drawGraphExample(canvases[i],example));
 }
 
-function setGraphState({rows,sliders,view,settings,options,title=""}) {
+function setGraphState({rows,sliders,view,view3d,mode,settings,options,title=""}) {
   stopAllGraphSliderAnimations(false);
+  stopGraph3DAutoRotate();
+  graphMode = mode === "3d" ? "3d" : "2d";
+  if (view3d && typeof view3d === "object") Object.assign(graphView3D, graph3DViewDefaults, view3d);
   graphRows = rows.map(row=>makeGraphRow(row.text,row.visible));
   graphTitle = title;
   graphActiveRow = graphRows[0].id;
@@ -239,6 +331,7 @@ function setGraphState({rows,sliders,view,settings,options,title=""}) {
 function applyGraphState(state,undoable=true) {
   if (undoable) graphBeforeLoad = graphSnapshot();
   setGraphState(state);
+  syncGraphModeUI();
   renderGraphRanges();
   renderGraphRows();
   compileGraph();
@@ -264,9 +357,12 @@ function renderGraphAxes() {
 }
 
 function loadGraphExample(example) {
+  const is3D = example.group === "surface3d";
   applyGraphState({
+    mode: is3D ? "3d" : "2d",
     rows:example.rows.map(text=>({text,visible:true})),sliders:example.params ?? {},
-    view:{...graphViewDefaults,x:example.x ?? 0,y:example.y ?? 0,span:example.span},
+    view:{...graphViewDefaults,x:example.x ?? 0,y:example.y ?? 0,span:example.span ?? 13},
+    view3d:{...graph3DViewDefaults, range: example.range3d ?? 5},
     settings:{...graphRangeDefaults,...example.settings},options:graphSnapshot().options,
   });
   graphElement("graph-library").close();
@@ -280,7 +376,9 @@ function updateGraphSwatches() {
 }
 
 function compileGraph() {
-  graphCompiled = compileGraphRows(graphRows);
+  graphCompiled = graphMode === "3d" && typeof compileGraph3DRows === "function"
+    ? compileGraph3DRows(graphRows)
+    : compileGraphRows(graphRows);
   for (const name of graphCompiled.parameters) {
     if (!Number.isFinite(graphSliderValues[name])) graphSliderValues[name] = 1;
   }
@@ -296,7 +394,7 @@ function compileGraph() {
 function renderGraphIssues() {
   const scope = graphScope();
   graphCompiled.results.forEach((item,i)=>{
-    const issue = item.error || graphDatasetIssue(item.plot,scope);
+    const issue = item.error || (graphMode === "2d" ? graphDatasetIssue(item.plot,scope) : "");
     const id = graphRows[i].id;
     const input = document.querySelector(`[data-graph-row="${id}"] input`);
     graphElement("graph-row-error-"+id).textContent = issue ? tr(issue) : "";
@@ -478,7 +576,10 @@ function renderGraphSliders(force = false) {
     if (value > meta.max) meta.max = Math.ceil(value);
     const playing = graphSliderAnimations.has(name);
     const playLabel = playing ? `${tr("暂停自动滑动")} ${name}` : `${tr("自动滑动参数")} ${name}`;
-    const speedLabel = `${tr("播放速度")} ${meta.speed}×`;
+    const speedIdx = Math.max(0, GRAPH_SLIDER_SPEEDS.indexOf(meta.speed));
+    const speedVal = GRAPH_SLIDER_SPEEDS[speedIdx] ?? 1;
+    meta.speed = speedVal;
+    const speedLabel = `${tr("播放速度")} ${speedVal}×`;
     const modeLabel = tr(meta.mode === "loop" ? "单向循环" : "往返播放");
     const safeName = escapeHTML(name);
     return `<div class="graph-slider-wrap" data-parameter="${safeName}">
@@ -487,7 +588,11 @@ function renderGraphSliders(force = false) {
         <label for="graph-slider-${safeName}">${safeName}</label>
         <input type="range" id="graph-slider-${safeName}" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="${value}">
         <input type="number" class="graph-slider-val" value="${graphDisplayNumber(value)}" min="-1000000" max="1000000" step="any" aria-label="${escapeHTML(tr("参数值"))} ${safeName}">
-        <button type="button" class="graph-slider-mini" data-slider-speed="${safeName}" title="${escapeHTML(speedLabel)}" aria-label="${escapeHTML(speedLabel)}">${meta.speed}×</button>
+        <span class="graph-slider-speed-group" role="group" aria-label="${escapeHTML(tr("播放速度"))}">
+          <button type="button" class="graph-slider-mini graph-speed-step" data-slider-speed-step="-1" data-slider-name="${safeName}" ${speedIdx <= 0 ? "disabled" : ""} title="${escapeHTML(tr("减速"))}" aria-label="${escapeHTML(tr("减速"))}">◀</button>
+          <button type="button" class="graph-slider-mini graph-speed-readout" data-slider-speed="${safeName}" title="${escapeHTML(speedLabel)}" aria-label="${escapeHTML(speedLabel)}">${speedVal}×</button>
+          <button type="button" class="graph-slider-mini graph-speed-step" data-slider-speed-step="1" data-slider-name="${safeName}" ${speedIdx >= GRAPH_SLIDER_SPEEDS.length - 1 ? "disabled" : ""} title="${escapeHTML(tr("加速"))}" aria-label="${escapeHTML(tr("加速"))}">▶</button>
+        </span>
         <button type="button" class="graph-slider-mini" data-slider-mode="${safeName}" title="${escapeHTML(modeLabel)}" aria-label="${escapeHTML(modeLabel)}">${meta.mode === "loop" ? "↻" : "⇄"}</button>
         <button type="button" class="graph-slider-mini${meta.open ? " active" : ""}" data-slider-config="${safeName}" aria-expanded="${Boolean(meta.open)}" title="${escapeHTML(tr("滑块范围与步长"))}" aria-label="${escapeHTML(tr("滑块范围与步长"))}">⚙</button>
       </div>
@@ -500,37 +605,140 @@ function renderGraphSliders(force = false) {
   }).join("");
 }
 
-function graphTablePlot() {
-  const id = Number(graphElement("graph-table-select").value);
-  return graphCompiled.results[graphRows.findIndex(row=>row.id===id)]?.plot;
+function parseTableInputNumber(raw, scope) {
+  const txt = String(raw ?? "").trim();
+  if (!txt) return NaN;
+  try {
+    const norm = normalizeGraphExpression(txt);
+    if (!norm || norm.length > 60) return NaN;
+    return parseGraphNumber(norm, new Map()).evaluate(scope);
+  } catch {
+    return NaN;
+  }
+}
+
+function graphTableActiveFunctions() {
+  if (!graphCompiled || !graphRows) return [];
+  const items = [];
+  graphRows.forEach((row, idx) => {
+    const compiled = graphCompiled.results[idx];
+    if (!compiled || compiled.error || !compiled.enabled || !compiled.plot) return;
+    const plot = compiled.plot;
+    if (graphMode === "3d") {
+      if (plot.kind === "surface_z") {
+        items.push({ id: row.id, index: idx, kind: "3d", label: row.text.trim(), fn: (sc, x, y) => { sc.x = x; sc.y = y; return plot.fn(sc); } });
+      } else if (plot.kind === "curve2d_y") {
+        items.push({ id: row.id, index: idx, kind: "2d", label: row.text.trim(), fn: (sc, x) => { sc.x = x; return plot.fn(sc); } });
+      }
+    } else if (plot.kind === "y") {
+      items.push({ id: row.id, index: idx, kind: "2d", label: row.text.trim(), fn: (sc, x) => graphCoordinate(sc, plot, x)?.[1] });
+    }
+  });
+  return items;
 }
 
 function renderGraphTableOptions() {
-  const select = graphElement("graph-table-select");
-  const choice = select.value;
-  const options = graphRows.flatMap((row,i)=>graphCompiled.results[i].plot?.kind==="y" && !graphCompiled.results[i].error
-    ? [new Option(row.text,row.id)] : []);
-  select.replaceChildren(...options);
-  if (options.some(option=>option.value===choice)) select.value = choice;
-  graphElement("graph-table-fields").hidden = !options.length;
-  graphElement("graph-table-empty").hidden = !!options.length;
+  const funcs = graphTableActiveFunctions();
+  const hasFuncs = funcs.length > 0;
+  const fieldsEl = graphElement("graph-table-fields");
+  const emptyEl = graphElement("graph-table-empty");
+  if (fieldsEl) fieldsEl.hidden = !hasFuncs;
+  if (emptyEl) {
+    emptyEl.hidden = hasFuncs;
+    emptyEl.textContent = tr(graphMode === "3d" ? "添加关于 x 或 (x, y) 的函数以查看数值表。" : "添加关于 x 的函数以查看数值表。");
+  }
   renderGraphTable();
 }
 
-function renderGraphTable() {
-  const plot = graphTablePlot();
-  const startInput = graphElement("graph-table-start").value, stepInput = graphElement("graph-table-step").value;
-  const start = Number(startInput), step = Number(stepInput);
-  const valid = startInput!=="" && stepInput!=="" && Number.isFinite(start) && Number.isFinite(step) && step>0;
-  graphElement("graph-table-error").textContent = plot && !valid ? tr("请填写起点和正的步长。") : "";
-  graphTableValues = plot && valid ? Array.from({length:7},(_,i)=>{
-    const x = start+i*step;
-    const y = graphCoordinate(graphScope(),plot,x)?.[1];
-    return [x,y];
-  }) : [];
-  graphElement("graph-table-export").disabled = !graphTableValues.length;
-  graphElement("graph-table-body").innerHTML = graphTableValues.map(([x,y])=>
-    `<tr><td>${graphDisplayNumber(x)}</td><td>${graphDisplayNumber(y)}</td></tr>`).join("");
+function renderGraphTable(preserveFocus = false) {
+  const funcs = graphTableActiveFunctions();
+  const headEl = graphElement("graph-table-head");
+  const bodyEl = graphElement("graph-table-body");
+  const exportBtn = graphElement("graph-table-export");
+  if (!headEl || !bodyEl) return;
+  if (!funcs.length) {
+    graphTableValues = [];
+    graphTableHeaders = [];
+    if (exportBtn) exportBtn.disabled = true;
+    headEl.innerHTML = "";
+    bodyEl.innerHTML = "";
+    return;
+  }
+  const has3D = funcs.some(f => f.kind === "3d");
+  const scope = graphScope();
+  const dark = document.body.classList.contains("dark");
+  graphTableHeaders = has3D
+    ? ["x", "y", ...funcs.map((f, i) => f.label || `z${i + 1}`)]
+    : ["x", ...funcs.map((f, i) => f.label || `y${i + 1}`)];
+
+  // Remember focused input cell if editing live
+  const activeEl = document.activeElement;
+  const focusRow = preserveFocus && activeEl?.dataset?.tableRow !== undefined ? Number(activeEl.dataset.tableRow) : -1;
+  const focusCol = preserveFocus ? activeEl?.dataset?.tableCol : null;
+  const selStart = preserveFocus && activeEl?.selectionStart != null ? activeEl.selectionStart : null;
+
+  headEl.innerHTML = `<tr>
+    <th scope="col" class="table-var-col">x</th>
+    ${has3D ? '<th scope="col" class="table-var-col">y</th>' : ""}
+    ${funcs.map(f => `<th scope="col"><span class="table-col-swatch" style="background:${graphColor(f.index, dark)}"></span><span class="table-col-title">${escapeHTML(f.label)}</span></th>`).join("")}
+    <th scope="col" class="table-act-col" aria-label="${escapeHTML(tr("操作"))}"></th>
+  </tr>`;
+
+  graphTableValues = [];
+  const rowsHtml = graphTableEntries.map((entry, rIdx) => {
+    const xVal = parseTableInputNumber(entry.x, scope);
+    const yVal = has3D ? parseTableInputNumber(entry.y, scope) : NaN;
+    const evalScope = Object.assign(Object.create(null), scope);
+    const computed = funcs.map(f => {
+      if (!Number.isFinite(xVal)) return NaN;
+      if (f.kind === "3d" && !Number.isFinite(yVal)) return NaN;
+      try {
+        const res = f.fn(evalScope, xVal, yVal);
+        return Number.isFinite(res) ? res : NaN;
+      } catch {
+        return NaN;
+      }
+    });
+    if (Number.isFinite(xVal)) {
+      graphTableValues.push(has3D ? [xVal, yVal, ...computed] : [xVal, ...computed]);
+    }
+    return `<tr data-table-row-idx="${rIdx}">
+      <td class="table-input-cell"><input type="text" class="graph-table-input mono" data-table-row="${rIdx}" data-table-col="x" value="${escapeHTML(entry.x)}" placeholder="x" autocomplete="off" spellcheck="false" aria-label="x (${rIdx + 1})"></td>
+      ${has3D ? `<td class="table-input-cell"><input type="text" class="graph-table-input mono" data-table-row="${rIdx}" data-table-col="y" value="${escapeHTML(entry.y)}" placeholder="y" autocomplete="off" spellcheck="false" aria-label="y (${rIdx + 1})"></td>` : ""}
+      ${computed.map(v => `<td class="table-output-cell mono">${Number.isFinite(v) ? graphDisplayNumber(v) : "—"}</td>`).join("")}
+      <td class="table-act-cell"><button type="button" class="table-row-del" data-table-delete="${rIdx}" aria-label="${escapeHTML(tr("删除行"))} ${rIdx + 1}" title="${escapeHTML(tr("删除行"))}">×</button></td>
+    </tr>`;
+  }).join("");
+
+  if (preserveFocus && focusRow >= 0 && bodyEl.children.length === graphTableEntries.length) {
+    // Update output cells in place without clobbering active input focus!
+    graphTableEntries.forEach((entry, rIdx) => {
+      const trEl = bodyEl.children[rIdx];
+      if (!trEl) return;
+      const xVal = parseTableInputNumber(entry.x, scope);
+      const yVal = has3D ? parseTableInputNumber(entry.y, scope) : NaN;
+      const evalScope = Object.assign(Object.create(null), scope);
+      const outCells = trEl.querySelectorAll(".table-output-cell");
+      funcs.forEach((f, cIdx) => {
+        if (!outCells[cIdx]) return;
+        let v = NaN;
+        if (Number.isFinite(xVal) && (f.kind !== "3d" || Number.isFinite(yVal))) {
+          try { v = f.fn(evalScope, xVal, yVal); } catch { v = NaN; }
+        }
+        outCells[cIdx].textContent = Number.isFinite(v) ? graphDisplayNumber(v) : "—";
+      });
+    });
+  } else {
+    bodyEl.innerHTML = rowsHtml;
+    if (preserveFocus && focusRow >= 0 && focusCol) {
+      const target = bodyEl.querySelector(`input[data-table-row="${focusRow}"][data-table-col="${focusCol}"]`);
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (selStart != null) target.setSelectionRange(selStart, selStart);
+      }
+    }
+  }
+  if (exportBtn) exportBtn.disabled = !graphTableValues.length;
 }
 
 function graphCurrentPlots() {
@@ -548,6 +756,15 @@ function scheduleGraphDraw() {
 
 function drawGraph() {
   if (graphElement("graph-panel").hidden || !graphCompiled) return;
+  if (graphMode === "3d" && typeof drawGraph3D === "function") {
+    const dark = document.body.classList.contains("dark");
+    drawGraph3D(graphCanvas, graphCompiled, graphScope(), graphView3D, graphSettings, { grid: graphElement("graph-grid").checked }, dark, graphMoving || graphSliderAnimations.size > 0);
+    const display = graphElement("graph-coordinate");
+    if (display) {
+      display.textContent = `3D  ·  [${-graphView3D.range}, ${graphView3D.range}]³  ·  ${Math.round(((graphView3D.yaw * 180 / Math.PI) % 360 + 360) % 360)}° / ${Math.round(graphView3D.pitch * 180 / Math.PI)}°`;
+    }
+    return;
+  }
   const width = graphCanvas.clientWidth, height = graphCanvas.clientHeight;
   if (!width || !height) return;
   const ratio = Math.min(window.devicePixelRatio || 1,2);
@@ -755,12 +972,26 @@ function graphGesture() {
 
 graphCanvas.addEventListener("wheel",event=>{
   event.preventDefault();
+  if (graphMode === "3d") {
+    const factor = Math.exp(-Math.max(-180, Math.min(180, event.deltaY)) * 0.0022);
+    graphView3D.zoom = Math.max(0.35, Math.min(4, graphView3D.zoom * factor));
+    clearTimeout(graphSaveTimer);
+    graphSaveTimer = setTimeout(persistGraph, 200);
+    scheduleGraphDraw();
+    return;
+  }
   zoomGraph(Math.exp(Math.max(-180,Math.min(180,event.deltaY))*0.0025),graphPointer(event));
 },{passive:false});
 graphCanvas.addEventListener("pointerdown",event=>{
-  if (!graphViewport || graphPointers.size===2 || (event.pointerType==="mouse" && event.button!==0)) return;
+  if (graphPointers.size===2 || (event.pointerType==="mouse" && event.button!==0)) return;
+  if (graphMode !== "3d" && !graphViewport) return;
   graphPointers.set(event.pointerId,graphPointer(event));
-  graphDrag = {...graphGesture(),view:{...graphView},moved:graphPointers.size>1};
+  if (graphMode === "3d") {
+    stopGraph3DAutoRotate();
+    graphDrag = {...graphGesture(), view3d: {...graphView3D}, moved: graphPointers.size > 1};
+  } else {
+    graphDrag = {...graphGesture(),view:{...graphView},moved:graphPointers.size>1};
+  }
   graphCanvas.setPointerCapture?.(event.pointerId);
 });
 graphCanvas.addEventListener("pointermove",event=>{
@@ -771,17 +1002,33 @@ graphCanvas.addEventListener("pointermove",event=>{
     const shift = Math.hypot(center[0]-graphDrag.center[0],center[1]-graphDrag.center[1]);
     if (graphDrag.moved || shift>4) {
       graphDrag.moved = true;
-      const factor = graphDrag.distance && distance ? graphDrag.distance/distance : 1;
-      transformGraphView(graphDrag.view,factor,graphDrag.center,center);
+      if (graphMode === "3d") {
+        const dx = center[0] - graphDrag.center[0];
+        const dy = center[1] - graphDrag.center[1];
+        graphView3D.yaw = graphDrag.view3d.yaw - dx * 0.0085;
+        graphView3D.pitch = Math.max(-1.42, Math.min(1.42, graphDrag.view3d.pitch + dy * 0.0085));
+        if (graphDrag.distance && distance) {
+          graphView3D.zoom = Math.max(0.35, Math.min(4, graphDrag.view3d.zoom * (distance / graphDrag.distance)));
+        }
+        graphMoving = true;
+        clearTimeout(graphRefineTimer);
+        graphRefineTimer = setTimeout(() => { graphMoving = false; scheduleGraphDraw(); }, 110);
+        clearTimeout(graphSaveTimer);
+        graphSaveTimer = setTimeout(persistGraph, 200);
+        scheduleGraphDraw();
+      } else {
+        const factor = graphDrag.distance && distance ? graphDrag.distance/distance : 1;
+        transformGraphView(graphDrag.view,factor,graphDrag.center,center);
+      }
     }
   }
   graphCursor = point;
-  if (!graphDrag) renderGraphCursor();
+  if (!graphDrag && graphMode !== "3d") renderGraphCursor();
 });
 for (const event of ["pointerup","pointercancel","lostpointercapture"]) graphCanvas.addEventListener(event,e=>{
   if (!graphPointers.has(e.pointerId)) return;
   graphPointers.delete(e.pointerId);
-  if (event==="pointerup" && !graphDrag.moved && !graphMoving) {
+  if (graphMode !== "3d" && event==="pointerup" && !graphDrag.moved && !graphMoving) {
     const pointer = graphPointer(e);
     let nearest = -1;
     let limit = e.pointerType === "touch" ? 19 : 12;
@@ -791,13 +1038,29 @@ for (const event of ["pointerup","pointercancel","lostpointercapture"]) graphCan
     });
     selectGraphLandmark(nearest);
   }
-  graphDrag = graphPointers.size ? {...graphGesture(),view:{...graphView},moved:true} : null;
+  graphDrag = graphPointers.size
+    ? (graphMode === "3d" ? {...graphGesture(), view3d: {...graphView3D}, moved: true} : {...graphGesture(),view:{...graphView},moved:true})
+    : null;
 });
 graphCanvas.addEventListener("pointerleave",()=>{
   graphCursor=null;
-  renderGraphCursor();
+  if (graphMode !== "3d") renderGraphCursor();
 });
 graphCanvas.addEventListener("keydown",event=>{
+  if (graphMode === "3d") {
+    if (event.key === "+") graphView3D.zoom = Math.min(4, graphView3D.zoom * 1.18);
+    else if (event.key === "-") graphView3D.zoom = Math.max(0.35, graphView3D.zoom / 1.18);
+    else if (event.key === "Home") Object.assign(graphView3D, graph3DViewDefaults);
+    else if (event.key === "ArrowLeft") graphView3D.yaw -= 0.14;
+    else if (event.key === "ArrowRight") graphView3D.yaw += 0.14;
+    else if (event.key === "ArrowUp") graphView3D.pitch = Math.min(1.42, graphView3D.pitch + 0.12);
+    else if (event.key === "ArrowDown") graphView3D.pitch = Math.max(-1.42, graphView3D.pitch - 0.12);
+    else return;
+    event.preventDefault();
+    persistGraph();
+    scheduleGraphDraw();
+    return;
+  }
   const horizontal = (graphView.xSpan || graphView.span)/12, vertical = (graphView.ySpan || graphView.span)/12;
   if (event.key === "+") zoomGraph(0.8);
   else if (event.key === "-") zoomGraph(1.25);
@@ -856,9 +1119,22 @@ graphElement("graph-keyboard").addEventListener("mousedown",event=>{
   if (event.target.closest("[data-graph-key],[data-graph-edit]")) event.preventDefault();
 });
 graphElement("graph-keyboard").addEventListener("click",graphKeyboardClick);
+graphElement("graph-keyboard").addEventListener("caveqis-clear-input",()=>{
+  const input = document.querySelector(`[data-graph-row="${graphActiveRow}"] input`);
+  if (!input) return;
+  mathInput.deactivateSystemKeyboard(input, "graph");
+  input.value = "";
+  input.setSelectionRange(0, 0);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
 graphElement("graph-examples").addEventListener("click",()=>{
   const groups = graphElement("graph-example-groups");
-  groups.replaceChildren(...Object.entries(graphExampleGroups).map(([id,name])=>{
+  const allGroups = typeof graphExamples3D !== "undefined"
+    ? { ...graphExampleGroups, surface3d: ["3D surfaces & curves", "三维曲面与曲线"] }
+    : graphExampleGroups;
+  if (graphMode === "3d") graphGalleryGroup = "surface3d";
+  else if (graphGalleryGroup === "surface3d") graphGalleryGroup = "all";
+  groups.replaceChildren(...Object.entries(allGroups).map(([id,name])=>{
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.graphExampleGroup = id;
@@ -877,7 +1153,7 @@ graphElement("graph-example-groups").addEventListener("click",event=>{
 });
 graphElement("graph-example-grid").addEventListener("click",event=>{
   const card = event.target.closest("[data-graph-example]");
-  if (card) loadGraphExample(graphExamples.find(example=>example.id===card.dataset.graphExample));
+  if (card) loadGraphExample(allGraphExamplesList().find(example=>example.id===card.dataset.graphExample));
 });
 graphElement("graph-restore").addEventListener("click",()=>{
   if (!graphBeforeLoad) return;
@@ -885,19 +1161,43 @@ graphElement("graph-restore").addEventListener("click",()=>{
   graphBeforeLoad = undefined;
   graphElement("graph-examples").focus();
 });
+function updateSliderSpeedControls(wrap, name) {
+  if (!wrap) return;
+  const meta = getSliderMeta(name);
+  const idx = Math.max(0, GRAPH_SLIDER_SPEEDS.indexOf(meta.speed));
+  const readout = wrap.querySelector(`[data-slider-speed="${CSS.escape ? CSS.escape(name) : name}"]`);
+  if (readout) {
+    readout.textContent = `${meta.speed}×`;
+    const speedLabel = `${tr("播放速度")} ${meta.speed}×`;
+    readout.title = speedLabel;
+    readout.setAttribute("aria-label", speedLabel);
+  }
+  const decBtn = wrap.querySelector('[data-slider-speed-step="-1"]');
+  const incBtn = wrap.querySelector('[data-slider-speed-step="1"]');
+  if (decBtn) decBtn.disabled = idx <= 0;
+  if (incBtn) incBtn.disabled = idx >= GRAPH_SLIDER_SPEEDS.length - 1;
+}
+
 graphElement("graph-sliders").addEventListener("click",event=>{
   const playBtn = event.target.closest("[data-slider-play]");
   if (playBtn) { toggleGraphSliderAnimation(playBtn.dataset.sliderPlay); return; }
+  const stepBtn = event.target.closest("[data-slider-speed-step]");
+  if (stepBtn) {
+    const name = stepBtn.dataset.sliderName;
+    const delta = Number(stepBtn.dataset.sliderSpeedStep);
+    const meta = getSliderMeta(name);
+    const idx = Math.max(0, GRAPH_SLIDER_SPEEDS.indexOf(meta.speed));
+    const nextIdx = Math.max(0, Math.min(GRAPH_SLIDER_SPEEDS.length - 1, idx + delta));
+    meta.speed = GRAPH_SLIDER_SPEEDS[nextIdx];
+    updateSliderSpeedControls(stepBtn.closest("[data-parameter]"), name);
+    return;
+  }
   const speedBtn = event.target.closest("[data-slider-speed]");
   if (speedBtn) {
     const name = speedBtn.dataset.sliderSpeed;
     const meta = getSliderMeta(name);
-    const idx = GRAPH_SLIDER_SPEEDS.indexOf(meta.speed);
-    meta.speed = GRAPH_SLIDER_SPEEDS[(idx + 1) % GRAPH_SLIDER_SPEEDS.length];
-    speedBtn.textContent = `${meta.speed}×`;
-    const speedLabel = `${tr("播放速度")} ${meta.speed}×`;
-    speedBtn.title = speedLabel;
-    speedBtn.setAttribute("aria-label", speedLabel);
+    meta.speed = 1;
+    updateSliderSpeedControls(speedBtn.closest("[data-parameter]"), name);
     return;
   }
   const modeBtn = event.target.closest("[data-slider-mode]");
@@ -964,15 +1264,117 @@ document.addEventListener("visibilitychange",()=>{
 graphElement("graph-sliders").addEventListener("change",event=>{
   if (event.target.classList.contains("graph-slider-val")) event.target.value=graphSliderValues[event.target.closest("[data-parameter]").dataset.parameter];
 });
-graphElement("graph-table-select").addEventListener("change",renderGraphTable);
-for (const id of ["graph-table-start","graph-table-step"]) graphElement(id).addEventListener("input",renderGraphTable);
+graphElement("graph-table-body")?.addEventListener("input", event => {
+  const input = event.target.closest(".graph-table-input");
+  if (!input) return;
+  const rIdx = Number(input.dataset.tableRow);
+  const col = input.dataset.tableCol;
+  if (!graphTableEntries[rIdx]) return;
+  graphTableEntries[rIdx][col] = input.value;
+  renderGraphTable(true);
+});
+graphElement("graph-table-body")?.addEventListener("keydown", event => {
+  if (event.key !== "Enter") return;
+  const input = event.target.closest(".graph-table-input");
+  if (!input) return;
+  event.preventDefault();
+  const rIdx = Number(input.dataset.tableRow);
+  if (rIdx === graphTableEntries.length - 1) {
+    if (graphTableEntries.length < 200) {
+      graphTableEntries.push({ x: "", y: "0" });
+      renderGraphTable(false);
+    }
+  }
+  const nextInput = graphElement("graph-table-body")?.querySelector(`input[data-table-row="${rIdx + 1}"][data-table-col="x"]`);
+  nextInput?.focus({ preventScroll: true });
+});
+graphElement("graph-table-body")?.addEventListener("click", event => {
+  const del = event.target.closest("[data-table-delete]");
+  if (!del) return;
+  const rIdx = Number(del.dataset.tableDelete);
+  if (rIdx >= 0 && rIdx < graphTableEntries.length) {
+    graphTableEntries.splice(rIdx, 1);
+    if (!graphTableEntries.length) graphTableEntries.push({ x: "", y: "0" });
+    renderGraphTable(false);
+  }
+});
+graphElement("graph-table-add")?.addEventListener("click", () => {
+  if (graphTableEntries.length >= 200) return;
+  graphTableEntries.push({ x: "", y: "0" });
+  renderGraphTable(false);
+  const lastIdx = graphTableEntries.length - 1;
+  graphElement("graph-table-body")?.querySelector(`input[data-table-row="${lastIdx}"][data-table-col="x"]`)?.focus({ preventScroll: true });
+});
+graphElement("graph-table-clear")?.addEventListener("click", () => {
+  graphTableEntries = [{ x: "", y: "0" }];
+  renderGraphTable(false);
+});
+graphElement("graph-table-fill")?.addEventListener("click", () => {
+  const startRaw = graphElement("graph-table-start")?.value;
+  const stepRaw = graphElement("graph-table-step")?.value;
+  const countRaw = graphElement("graph-table-count")?.value ?? "7";
+  const start = Number(startRaw), step = Number(stepRaw), count = Number(countRaw);
+  const valid = startRaw !== "" && stepRaw !== "" && Number.isFinite(start) && Number.isFinite(step) && step > 0 && Number.isInteger(count) && count >= 1 && count <= 100;
+  const errEl = graphElement("graph-table-error");
+  if (!valid) {
+    if (errEl) errEl.textContent = tr("请填写起点、正步长和 1～100 的行数。");
+    return;
+  }
+  if (errEl) errEl.textContent = "";
+  graphTableEntries = Array.from({ length: count }, (_, i) => ({
+    x: graphDisplayNumber(start + i * step, 10),
+    y: "0",
+  }));
+  renderGraphTable(false);
+});
+graphElement("graph-mode-2d")?.addEventListener("click", () => setGraphMode("2d"));
+graphElement("graph-mode-3d")?.addEventListener("click", () => setGraphMode("3d"));
+graphElement("graph-3d-wireframe")?.addEventListener("click", () => {
+  graphView3D.wireframe = graphView3D.wireframe === false;
+  syncGraphModeUI();
+  persistGraph();
+  scheduleGraphDraw();
+});
+graphElement("graph-3d-extrude")?.addEventListener("click", () => {
+  graphView3D.extrude2d = !graphView3D.extrude2d;
+  syncGraphModeUI();
+  persistGraph();
+  scheduleGraphDraw();
+});
+graphElement("graph-3d-autorotate")?.addEventListener("click", () => {
+  if (graph3DAutoRotate) {
+    stopGraph3DAutoRotate();
+    return;
+  }
+  graph3DAutoRotate = true;
+  const ar = graphElement("graph-3d-autorotate");
+  if (ar) { ar.classList.add("active"); ar.setAttribute("aria-pressed", "true"); }
+  graph3DAutoLast = 0;
+  graph3DAutoFrame = requestAnimationFrame(stepGraph3DAutoRotate);
+});
 for (const id of ["graph-grid","graph-intersections","graph-trace"]) graphElement(id).addEventListener("change",()=>{
   persistGraph();
   scheduleGraphDraw();
 });
-graphElement("graph-zoom-in").addEventListener("click",()=>zoomGraph(0.8));
-graphElement("graph-zoom-out").addEventListener("click",()=>zoomGraph(1.25));
-graphElement("graph-reset").addEventListener("click",()=>changeGraphView(graphViewDefaults));
+graphElement("graph-zoom-in").addEventListener("click",()=>{
+  if (graphMode === "3d") { graphView3D.zoom = Math.min(4, graphView3D.zoom * 1.2); persistGraph(); scheduleGraphDraw(); return; }
+  zoomGraph(0.8);
+});
+graphElement("graph-zoom-out").addEventListener("click",()=>{
+  if (graphMode === "3d") { graphView3D.zoom = Math.max(0.35, graphView3D.zoom / 1.2); persistGraph(); scheduleGraphDraw(); return; }
+  zoomGraph(1.25);
+});
+graphElement("graph-reset").addEventListener("click",()=>{
+  if (graphMode === "3d") {
+    stopGraph3DAutoRotate();
+    Object.assign(graphView3D, graph3DViewDefaults);
+    syncGraphModeUI();
+    persistGraph();
+    scheduleGraphDraw();
+    return;
+  }
+  changeGraphView(graphViewDefaults);
+});
 graphElement("graph-export").addEventListener("click",()=>{
   if (window.CaveqisPlatform) {
     graphCanvas.toBlob(blob => {
@@ -1136,8 +1538,9 @@ graphElement("graph-import-file").addEventListener("change",async event=>{
 });
 graphElement("graph-table-export").addEventListener("click",()=>{
   if (!graphTableValues.length) return;
-  const csv = ["x,y",...graphTableValues.map(row=>row.map(value=>Number.isFinite(value)?String(value):"").join(","))].join("\r\n");
-  graphDownload("math-studio-values.csv",csv,"text/csv;charset=utf-8");
+  const header = (graphTableHeaders.length ? graphTableHeaders : ["x", "y"]).map(h => `"${String(h).replaceAll('"', '""')}"`).join(",");
+  const csv = [header,...graphTableValues.map(row=>row.map(value=>Number.isFinite(value)?String(value):"").join(","))].join("\r\n");
+  graphDownload("caveqis-values.csv",csv,"text/csv;charset=utf-8");
 });
 
 function graphResultRows(result) {

@@ -8,6 +8,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
+import secrets
 import threading
 import time
 
@@ -263,7 +264,7 @@ def preview_android_shell():
   <meta charset="UTF-8">
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAVEQIS 2.0.0 · Android 实时预览</title>
+  <title>CAVEQIS 2.7.0 · Android 实时预览</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
@@ -285,9 +286,10 @@ def preview_android_shell():
 <body>
   <div class="stage">
     <div class="toolbar">
-      <span><strong>CAVEQIS 2.0.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <span><strong>CAVEQIS 2.7.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
       <a class="pill" href="/">切换到桌面版视图</a>
-      <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+滑块</a>
+      <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+3D+滑块</a>
+      <a class="pill" href="/?platform=android#geometry" target="android-frame">直接看几何画板</a>
       <a class="pill" href="/?platform=android#settings" target="android-frame">直接看设置</a>
     </div>
     <div class="phone">
@@ -302,7 +304,176 @@ def preview_android_shell():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="2.0.0")
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="2.7.0", liveBridge=True)
+
+
+# ---------------------------------------------------------------------------
+# Authenticated Loopback Live App Control Bridge (for MCP -> Running UI)
+# ---------------------------------------------------------------------------
+_LIVE_BRIDGE_TOKEN = secrets.token_urlsafe(32)
+_LIVE_ALLOWED_ACTIONS = frozenset({"calculate", "plot_graph", "draw_geometry", "navigate", "get_state"})
+_live_lock = threading.Lock()
+_live_queue: collections.deque = collections.deque(maxlen=20)
+_live_pending: dict[str, tuple[threading.Event, dict | None]] = {}
+_live_last_poll: float = 0.0
+_live_bridge_path: Path | None = None
+
+
+def _default_live_bridge_path() -> Path:
+    override = os.environ.get("CAVEQIS_LIVE_BRIDGE_FILE", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".caveqis" / "live-bridge.json"
+
+
+def register_live_bridge(host: str, port: int) -> None:
+    """Publish a user-private loopback descriptor so local MCP stdio processes can drive this window."""
+    global _live_bridge_path
+    if os.environ.get("CAVEQIS_DISABLE_LIVE_BRIDGE") == "1":
+        return
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        host = "127.0.0.1"
+    path = _default_live_bridge_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(path.parent, 0o700)
+        payload = json.dumps({
+            "url": f"http://{host}:{int(port)}",
+            "token": _LIVE_BRIDGE_TOKEN,
+            "pid": os.getpid(),
+            "version": "2.7.0",
+        })
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        tmp.replace(path)
+        _live_bridge_path = path
+    except OSError:
+        pass
+
+
+def unregister_live_bridge() -> None:
+    global _live_bridge_path
+    path = _live_bridge_path
+    _live_bridge_path = None
+    if path is None:
+        return
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("pid") == os.getpid():
+                path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+atexit.register(unregister_live_bridge)
+
+
+def _is_loopback_request() -> bool:
+    return (request.remote_addr or "") in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+_live_cmd_times: collections.deque = collections.deque(maxlen=120)
+
+
+def _is_loopback_host() -> bool:
+    host = (request.host or "").split(":", 1)[0].strip("[]").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+@app.post("/api/live/command")
+def live_bridge_command():
+    if not _is_loopback_request() or not _is_loopback_host() or request.headers.get("Origin"):
+        return jsonify(ok=False, error="Forbidden"), 403
+    auth = request.headers.get("Authorization", "")
+    expected = "Bearer " + _LIVE_BRIDGE_TOKEN
+    if not secrets.compare_digest(auth.encode("latin-1", "ignore"), expected.encode("ascii")):
+        return jsonify(ok=False, error="Unauthorized"), 401
+    if not request.is_json:
+        return jsonify(ok=False, error="JSON required"), 415
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(ok=False, error="Invalid JSON object"), 400
+    action = body.get("action")
+    if action not in _LIVE_ALLOWED_ACTIONS:
+        return jsonify(ok=False, error="Unsupported live action"), 400
+    payload = body.get("payload", {})
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, error="Invalid payload"), 400
+    try:
+        wait_timeout = min(10.0, max(1.0, float(body.get("waitSeconds", 5.0))))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="Invalid waitSeconds"), 400
+
+    cmd_id = secrets.token_hex(12)
+    wait_event = threading.Event()
+    now = time.monotonic()
+    with _live_lock:
+        while _live_cmd_times and _live_cmd_times[0] < now - 60:
+            _live_cmd_times.popleft()
+        if len(_live_cmd_times) >= 120:
+            return jsonify(ok=False, error="Live command rate limit exceeded"), 429
+        _live_cmd_times.append(now)
+        active = (now - _live_last_poll) < 4.5
+        if not active:
+            return jsonify(ok=True, delivered=False, reason="no_active_client"), 200
+        _live_pending[cmd_id] = (wait_event, None)
+        _live_queue.append({"id": cmd_id, "action": action, "payload": payload})
+
+    wait_event.wait(timeout=wait_timeout)
+    with _live_lock:
+        entry = _live_pending.pop(cmd_id, None)
+    ack = entry[1] if entry else None
+    if ack is None:
+        return jsonify(ok=True, delivered=True, acknowledged=False), 200
+    return jsonify(ok=True, delivered=True, acknowledged=True, ack=ack), 200
+
+
+@app.get("/api/live/poll")
+def live_bridge_poll():
+    if not _is_loopback_request():
+        return jsonify(ok=False, error="Forbidden"), 403
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return jsonify(ok=False, error="Forbidden"), 403
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+        return jsonify(ok=False, error="Forbidden"), 403
+    global _live_last_poll
+    with _live_lock:
+        _live_last_poll = time.monotonic()
+        commands = list(_live_queue)
+        _live_queue.clear()
+    return jsonify(ok=True, commands=commands)
+
+
+@app.post("/api/live/ack")
+def live_bridge_ack():
+    if not _is_loopback_request():
+        return jsonify(ok=False, error="Forbidden"), 403
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return jsonify(ok=False, error="Forbidden"), 403
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+        return jsonify(ok=False, error="Forbidden"), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("id"), str):
+        return jsonify(ok=False, error="Invalid ack"), 400
+    cmd_id = body["id"]
+    with _live_lock:
+        entry = _live_pending.get(cmd_id)
+        if entry is not None:
+            ev, _ = entry
+            _live_pending[cmd_id] = (ev, {
+                "ok": bool(body.get("ok", True)),
+                "state": body.get("state"),
+                "result": body.get("result"),
+                "error": body.get("error"),
+            })
+            ev.set()
+    return jsonify(ok=True)
 
 
 def _is_allowed_repo_url(raw: str) -> bool:
@@ -449,7 +620,7 @@ def check_update():
     if not allowed:
         return jsonify(ok=False, error="检查更新过于频繁，请稍后再试。"), 429
 
-    current_version = "2.0.0"
+    current_version = "2.7.0"
     user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
@@ -613,5 +784,6 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8765)
     options = parser.parse_args()
     print(f"Math Toolbox: http://{options.host}:{options.port}", flush=True)
+    register_live_bridge(options.host, options.port)
     start_warmup()
     serve(app, host=options.host, port=options.port, **SERVER_OPTIONS)

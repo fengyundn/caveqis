@@ -44,9 +44,9 @@ const graphExamples = [
 const graphFunctionKeys = names => names.split(" ").map(name=>[name,name+"()"]);
 const graphKeyGroups = {
   basic:{name:["Common symbols","常用符号"],keys:[
-    "+",["−","-"],["×","*"],["÷","/"],"=","(",")",["x²","^2"],
+    "+",["−","-"],["×","*"],["÷","/"],"=","(",")","%",["x²","^2"],
     ["xʸ","^"],["√","sqrt()"],["|x|","abs()"],"π","e",["exp","exp()"],["ln","ln()"],["logₐ","log(□, a)"],
-    ["sin","sin()"],["cos","cos()"],["tan","tan()"],"x","y","t","θ","!",
+    ["sin","sin()"],["cos","cos()"],["tan","tan()"],"x","y","z","t","θ","!","<",">","≤","≥",
   ]},
   variables:{name:["Letters & variables","字母与变量"],keys:[..."abcdefghijklmnopqrstuvwxyz","θ","π","_"]},
   trig:{name:["Trigonometry","三角与双曲函数"],keys:[
@@ -83,4 +83,21 @@ const graphKeyGroups = {
     ...graphFunctionKeys("floor ceil round sign"),["⌊x⌋","floor()"],["⌈x⌉","ceil()"],
     ...["mod","gcd","lcm","nPr","nCr"].map(name=>[name,name.toLowerCase()+"(□, )"]),"!",
   ]},
+  space3d:{name:["3D & vectors","三维与向量"],keys:[
+    ["z =","z = "],"x","y","z","u","v",["(x, y, z)","(□, , )"],
+    ["vector","vector((□, , ))"],["sphere","x^2 + y^2 + z^2 = 9"],
+    ["paraboloid","z = (x^2 + y^2)/4"],["saddle","z = (x^2 - y^2)/4"],["wave","z = sin(sqrt(x^2 + y^2))"],
+  ]},
 };
+
+const graphExamples3D = [
+  {id:"3d-ripple",group:"surface3d",title:["Radial ripple surface","径向水波曲面"],rows:["z = a*sin(sqrt(x² + y²))"],params:{a:1.6},range3d:5},
+  {id:"3d-saddle",group:"surface3d",title:["Hyperbolic paraboloid (saddle)","双曲抛物面（马鞍面）"],rows:["z = (x² - y²)/4"],range3d:5},
+  {id:"3d-paraboloid",group:"surface3d",title:["Paraboloid & plane","抛物面与平面"],rows:["z = (x² + y²)/5 - 2","z = 0.4*x + 0.3*y"],range3d:5},
+  {id:"3d-peaks",group:"surface3d",title:["Gaussian peaks","高斯波峰曲面"],rows:["z = 2.8*exp(-(x²+y²)/4)*cos(x)*cos(y)"],range3d:5},
+  {id:"3d-helix",group:"surface3d",title:["3D helix & point","三维螺旋线与点"],rows:["(2.5*cos(t), 2.5*sin(t), t/2 - 1.5)","(2.5*cos(a), 2.5*sin(a), a/2 - 1.5)"],params:{a:1.2},settings:{tMin:0,tMax:4*Math.PI},range3d:5},
+  {id:"3d-torus",group:"surface3d",title:["Parametric torus","参数圆环面"],rows:["((2.6 + 0.9*cos(v))*cos(u), (2.6 + 0.9*cos(v))*sin(u), 0.9*sin(v))"],range3d:5},
+  {id:"3d-sphere",group:"surface3d",title:["Implicit sphere & vector","隐式球面与三维向量"],rows:["x² + y² + z² = 9","vector((0,0,0),(2,2,2))","(2,2,2)"],range3d:5},
+  {id:"3d-cone",group:"surface3d",title:["Double cone","双圆锥面"],rows:["x² + y² - z² = 0"],range3d:5},
+  {id:"3d-ineq-region",group:"surface3d",title:["3D inequality region","三维不等式区域"],rows:["-1.5 ≤ z ≤ sin(x) + cos(y)","x² + y² + z² ≤ 9"],range3d:5},
+];

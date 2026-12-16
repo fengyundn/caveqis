@@ -62,5 +62,15 @@ function graphStateFrom(value,strict=false) {
   const settings = validSettings ? {tMin,tMax,thetaMin,thetaMax} : {...graphRangeDefaults};
   const options = {grid:value.options?.grid!==false,intersections:value.options?.intersections!==false,trace:value.options?.trace!==false};
   const title = typeof value.title==="string" ? value.title.trim().slice(0,60) : "";
-  return {version:graphStateVersion,title,rows,sliders,view,settings,options};
+  const mode = value.mode === "3d" ? "3d" : "2d";
+  const raw3d = value.view3d && typeof value.view3d === "object" ? value.view3d : {};
+  const view3d = {
+    yaw: Number.isFinite(raw3d.yaw) ? raw3d.yaw : 0.72,
+    pitch: Number.isFinite(raw3d.pitch) ? Math.max(-1.45, Math.min(1.45, raw3d.pitch)) : 0.48,
+    range: Number.isFinite(raw3d.range) && raw3d.range >= 0.5 && raw3d.range <= 1e4 ? raw3d.range : 5,
+    zoom: Number.isFinite(raw3d.zoom) && raw3d.zoom >= 0.35 && raw3d.zoom <= 4 ? raw3d.zoom : 1,
+    wireframe: raw3d.wireframe !== false,
+    extrude2d: Boolean(raw3d.extrude2d),
+  };
+  return {version:graphStateVersion,title,mode,rows,sliders,view,view3d,settings,options};
 }

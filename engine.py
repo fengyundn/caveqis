@@ -240,6 +240,47 @@ def wraps_entire_square_group(text):
     return False
 
 
+def expand_percent_tokens(tokens, function_names):
+    """Expand postfix percent operators (x% -> (x / 100)) on tokenized input."""
+    if not any(t.string == "%" for t in tokens):
+        return tokens
+    items = []
+    for token in tokens:
+        if token.string != "%":
+            items.append((token.type, token.string))
+            continue
+        if not items:
+            raise InputError("百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。")
+        last_type, last_str = items[-1]
+        if last_str == ")":
+            depth = 0
+            start = len(items) - 1
+            while start >= 0:
+                if items[start][1] == ")":
+                    depth += 1
+                elif items[start][1] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                start -= 1
+            if depth != 0:
+                raise InputError("百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。")
+            if start > 0 and items[start - 1][0] == tokenize.NAME and items[start - 1][1] in function_names:
+                start -= 1
+            unit = items[start:]
+            del items[start:]
+        elif last_type in (tokenize.NUMBER, tokenize.NAME):
+            unit = [items.pop()]
+        else:
+            raise InputError("百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。")
+        items.append((tokenize.OP, "("))
+        items.extend(unit)
+        items.append((tokenize.OP, "/"))
+        items.append((tokenize.NUMBER, "100"))
+        items.append((tokenize.OP, ")"))
+    return [tokenize.TokenInfo(tok_type, tok_str, (0, 0), (0, 0), "") for tok_type, tok_str in items]
+
+
 def bounded_int(value, lo, hi, label):
     try:
         result = int(normalize_math_text(value).strip())
@@ -293,6 +334,7 @@ class Parser:
             calculus = any(t.type == tokenize.NAME and FUNCTION_ALIASES.get(t.string,t.string) in CALCULUS_NAMES for t in tokens)
             applied_functions = self.allow_functions or calculus
             function_names = FUNCTION_NAMES | (SYMBOLIC_FUNCTION_NAMES if applied_functions else set())
+            tokens = expand_percent_tokens(tokens, function_names)
             output = []
             previous = None
             for token in tokens:

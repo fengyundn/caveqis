@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="static/style.css">
   <script defer src="static/vendor/katex/katex.min.js"></script>
   <script defer src="static/math-input.js"></script>
+  <script defer src="static/formula-preview.js"></script>
   <script defer src="static/locale.js"></script>
   <script defer src="static/examples.js"></script>
   <script defer src="static/guide.js"></script>
@@ -21,7 +22,9 @@
   <script defer src="static/graph-canvas.js"></script>
   <script defer src="static/graph-state.js"></script>
   <script defer src="static/graph-library.js"></script>
+  <script defer src="static/graph-3d.js"></script>
   <script defer src="static/graph-tool.js"></script>
+  <script defer src="static/geometry-tool.js"></script>
   <script defer src="static/formula-builder.js"></script>
   <script defer src="static/app.js"></script>
 </head>
@@ -46,7 +49,7 @@
         </div>
       </div>
       <span class="splash-title">CAVEQIS</span>
-      <span class="splash-version">v2.0.0</span>
+      <span class="splash-version">v2.7.0</span>
       <div class="splash-beam"><span></span></div>
     </div>
   </div>
@@ -63,16 +66,17 @@
       <button type="button" class="nav-item" data-category="date"><span class="nav-icon" aria-hidden="true">▦</span><span data-text="日期计算">Date calculation</span></button>
       <button type="button" class="nav-item" data-category="converter"><span class="nav-icon" aria-hidden="true">⇄</span><span data-text="转换器">Converter</span></button>
       <button type="button" class="nav-item" data-category="graph"><span class="nav-icon" aria-hidden="true">⌁</span><span data-text="图表">Graphing</span></button>
+      <button type="button" class="nav-item" data-category="geometry"><span class="nav-icon" aria-hidden="true">△</span><span data-text="几何">Geometry</span></button>
       <button type="button" class="nav-item" id="help-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">?</span><span data-text="使用指南">Guide</span></button>
       <button type="button" class="nav-item" data-category="settings"><span class="nav-icon" aria-hidden="true">⚙</span><span data-text="设置">Settings</span></button>
-      <button type="button" class="nav-item nav-item-update" id="check-update-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">↻</span><span data-text="更新检查">Updates</span><span class="nav-version-badge">v2.0.0</span></button>
+      <button type="button" class="nav-item nav-item-update" id="check-update-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">↻</span><span data-text="更新检查">Updates</span><span class="nav-version-badge">v2.7.0</span></button>
       <button type="button" class="nav-item" id="about-sidebar" aria-haspopup="dialog"><span class="nav-icon" aria-hidden="true">ⓘ</span><span data-text="关于">About</span></button>
     </nav>
     <div class="sidebar-bottom">
       <div class="sidebar-bottom-engine"><span class="engine-dot"></span><span data-text="由 SymPy 提供计算支持">Powered by SymPy</span></div>
-      <button type="button" class="sidebar-version-link github-version-badge" id="sidebar-version-github" aria-label="GitHub v2.0.0" title="GitHub">
+      <button type="button" class="sidebar-version-link github-version-badge" id="sidebar-version-github" aria-label="GitHub v2.7.0" title="GitHub">
         <svg class="github-icon" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        <span id="sidebar-bottom-version">v2.0.0</span>
+        <span id="sidebar-bottom-version">v2.7.0</span>
       </button>
     </div>
   </aside>
@@ -137,6 +141,11 @@
           </select>
         </div>
         <p id="close-behavior-hint" class="field-hint setting-row-hint" hidden></p>
+        <div class="app-setting-row" id="mcp-live-control-row">
+          <label for="mcp-live-control" data-text="允许 MCP 联动控制界面">Allow MCP live app control</label>
+          <input id="mcp-live-control" type="checkbox" role="switch" checked>
+        </div>
+        <p class="field-hint setting-row-hint" id="mcp-live-control-hint" data-text="允许本机 AI 代理通过随机令牌回环桥接在打开的窗口中直接绘图、作图或执行运算。">Allows local AI agents to plot graphs, draw geometry, or run expressions live in this window over an authenticated loopback bridge.</p>
         <div id="mcp-mobile-settings" hidden>
           <div class="app-setting-row">
             <label for="mcp-enable" data-text="开启本机 MCP">Enable local MCP</label>
@@ -207,7 +216,13 @@
       <div id="graph-panel" class="graph-workspace" hidden>
         <section class="card graph-chart-card" aria-labelledby="graph-chart-title">
           <header class="graph-chart-header">
-            <h2 id="graph-chart-title"><span class="heading-square"></span><span data-text="坐标平面">Coordinate plane</span></h2>
+            <div class="graph-header-left">
+              <h2 id="graph-chart-title"><span class="heading-square"></span><span data-text="坐标平面">Coordinate plane</span></h2>
+              <div class="graph-dim-switch" role="group" data-aria="维度切换" aria-label="Dimension mode">
+                <button type="button" id="graph-mode-2d" class="graph-dim-btn active" aria-pressed="true" data-text="二维">2D</button>
+                <button type="button" id="graph-mode-3d" class="graph-dim-btn" aria-pressed="false" data-text="延伸至三维">Extend to 3D</button>
+              </div>
+            </div>
             <div class="graph-tools" role="group" data-aria="图表视图工具" aria-label="Graph view tools">
               <button type="button" id="graph-zoom-out" data-title="缩小" data-aria="缩小" title="Zoom out" aria-label="Zoom out">−</button>
               <button type="button" id="graph-zoom-in" data-title="放大" data-aria="放大" title="Zoom in" aria-label="Zoom in">+</button>
@@ -215,6 +230,11 @@
               <button type="button" id="graph-export" class="graph-export" data-text="保存图片">Save image</button>
             </div>
           </header>
+          <div class="graph-3d-controls" id="graph-3d-controls" hidden>
+            <button type="button" id="graph-3d-wireframe" class="small-chip" aria-pressed="true" data-text="网格线">Mesh</button>
+            <button type="button" id="graph-3d-extrude" class="small-chip" aria-pressed="false" data-text="二维延伸面">Extrude 2D</button>
+            <button type="button" id="graph-3d-autorotate" class="small-chip" aria-pressed="false" data-text="自动旋转">Auto-rotate</button>
+          </div>
           <div class="graph-stage">
             <canvas id="graph-canvas" tabindex="0" aria-describedby="graph-coordinate graph-navigation-hint" aria-label="Interactive coordinate plane" data-aria="交互坐标平面"></canvas>
             <canvas id="graph-cursor-layer" aria-hidden="true"></canvas>
@@ -310,16 +330,77 @@
           <summary data-text="函数数值表">Function value table</summary>
           <p id="graph-table-empty" data-text="添加关于 x 的函数以查看数值表。">Add a function of x to view its table.</p>
           <div id="graph-table-fields">
-            <div class="graph-table-inputs">
-              <div class="field"><label for="graph-table-select" class="field-label" data-text="选择函数">Choose a function</label><select id="graph-table-select"></select></div>
-              <div class="field"><label for="graph-table-start" class="field-label" data-text="起始 x">Starting x</label><input type="number" id="graph-table-start" value="-3" step="any"></div>
-              <div class="field"><label for="graph-table-step" class="field-label" data-text="步长">Step</label><input type="number" id="graph-table-step" value="1" step="any"></div>
+            <div class="graph-table-toolbar">
+              <button type="button" id="graph-table-add" class="graph-add" data-text="+ 添加行">+ Add row</button>
+              <button type="button" id="graph-table-clear" class="graph-add" data-text="清空">Clear</button>
+              <button type="button" id="graph-table-export" class="graph-add graph-table-export" data-text="导出 CSV">Export CSV</button>
             </div>
-            <p id="graph-table-error" class="graph-row-error" role="status"></p>
-            <button type="button" id="graph-table-export" class="graph-add graph-table-export" data-text="导出 CSV">Export CSV</button>
-            <table><thead><tr><th scope="col">x</th><th scope="col">y</th></tr></thead><tbody id="graph-table-body"></tbody></table>
+            <details class="graph-table-batch" id="graph-table-batch">
+              <summary data-text="按步长批量填充">Batch fill by step</summary>
+              <div class="graph-table-inputs">
+                <div class="field"><label for="graph-table-start" class="field-label" data-text="起始 x">Starting x</label><input type="number" id="graph-table-start" value="-3" step="any"></div>
+                <div class="field"><label for="graph-table-step" class="field-label" data-text="步长">Step</label><input type="number" id="graph-table-step" value="1" step="any"></div>
+                <div class="field"><label for="graph-table-count" class="field-label" data-text="行数">Rows</label><input type="number" id="graph-table-count" value="7" min="1" max="100" step="1"></div>
+                <button type="button" id="graph-table-fill" class="graph-add" data-text="生成填充">Fill</button>
+              </div>
+              <p id="graph-table-error" class="graph-row-error" role="status"></p>
+            </details>
+            <div class="graph-table-scroll">
+              <table><thead id="graph-table-head"></thead><tbody id="graph-table-body"></tbody></table>
+            </div>
           </div>
         </details>
+      </div>
+
+      <div id="geometry-panel" class="geometry-workspace" hidden>
+        <section class="card geo-canvas-card" aria-labelledby="geo-canvas-title">
+          <header class="graph-chart-header">
+            <h2 id="geo-canvas-title"><span class="heading-square"></span><span data-text="几何画板">Geometry canvas</span></h2>
+            <div class="graph-tools" role="group" data-aria="几何画板工具" aria-label="Geometry view tools">
+              <button type="button" id="geo-undo" data-title="撤销" data-aria="撤销" title="Undo" aria-label="Undo" disabled>↶</button>
+              <button type="button" id="geo-redo" data-title="重做" data-aria="重做" title="Redo" aria-label="Redo" disabled>↷</button>
+              <button type="button" id="geo-zoom-out" data-title="缩小" data-aria="缩小" title="Zoom out" aria-label="Zoom out">−</button>
+              <button type="button" id="geo-zoom-in" data-title="放大" data-aria="放大" title="Zoom in" aria-label="Zoom in">+</button>
+              <button type="button" id="geo-reset" data-title="重置视图" data-aria="重置视图" title="Reset view" aria-label="Reset view">⌂</button>
+              <button type="button" id="geo-export-png" class="graph-export" data-text="保存图片">Save image</button>
+            </div>
+          </header>
+          <div class="geo-param-bar">
+            <span id="geo-tool-hint" class="geo-tool-hint"></span>
+            <div class="geo-transform-params">
+              <label id="geo-angle-param" hidden><span data-text="旋转角度 (°)">Angle (°)</span><input type="number" id="geo-transform-angle" value="90" step="15" class="mono"></label>
+              <label id="geo-scale-param" hidden><span data-text="缩放比例">Scale</span><input type="number" id="geo-transform-scale" value="1.5" step="0.25" class="mono"></label>
+            </div>
+          </div>
+          <div class="geo-stage">
+            <canvas id="geo-canvas" tabindex="0" aria-label="Interactive geometry canvas" data-aria="交互几何画板"></canvas>
+          </div>
+          <div class="graph-chart-footer">
+            <span id="geo-coordinate" class="mono">(0, 0)</span>
+            <div class="geo-footer-toggles">
+              <label><input type="checkbox" id="geo-grid-toggle" checked> <span data-text="网格">Grid</span></label>
+              <label><input type="checkbox" id="geo-snap-toggle"> <span data-text="网格吸附">Grid snap</span></label>
+            </div>
+          </div>
+        </section>
+
+        <section class="card geo-side-card" aria-labelledby="geo-tools-title">
+          <div class="card-heading">
+            <h2 id="geo-tools-title"><span class="heading-square"></span><span data-text="几何工具">Geometry tools</span></h2>
+            <select id="geo-example-select" class="geo-example-select" aria-label="Geometry examples" data-aria="几何示例"></select>
+          </div>
+          <div id="geo-toolbar" class="geo-toolbar"></div>
+          <div class="geo-inspector-header">
+            <h3><span data-text="几何对象">Objects</span> <span class="history-count" id="geo-object-count">0</span></h3>
+            <div class="geo-inspector-actions">
+              <button type="button" id="geo-export-json" class="text-button" data-text="导出">Export</button>
+              <button type="button" id="geo-import-json" class="text-button" data-text="导入">Import</button>
+              <input type="file" id="geo-import-file" accept=".json,application/json" hidden>
+              <button type="button" id="geo-clear" class="text-button" data-text="清空">Clear</button>
+            </div>
+          </div>
+          <div id="geo-object-list" class="geo-object-list"></div>
+        </section>
       </div>
     </main>
   </div>
@@ -362,7 +443,7 @@
           <h2 id="update-title" data-text="检查更新">Check for updates</h2>
           <span id="update-prerelease-badge" class="update-prerelease-badge" hidden>Pre-Release</span>
         </div>
-        <p class="sheet-subtitle" id="update-version-subtitle"><span data-text="当前版本">Current version</span> <span class="github-version-badge"><svg class="github-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><strong id="update-current-version">v2.0.0</strong></span></p>
+        <p class="sheet-subtitle" id="update-version-subtitle"><span data-text="当前版本">Current version</span> <span class="github-version-badge"><svg class="github-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><strong id="update-current-version">v2.7.0</strong></span></p>
         <p class="update-mode-subtitle" id="update-mode-subtitle" hidden></p>
       </div>
       <button type="button" class="icon-button" id="close-update" aria-label="Close" data-aria="关闭">✕</button>

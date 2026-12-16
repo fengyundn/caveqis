@@ -20,7 +20,7 @@ def request(method, params=None, identifier=1):
     return json.dumps(message).encode("utf-8")
 
 
-def call(name, **arguments):
+def call(name, /, **arguments):
     return dispatch(request("tools/call", {"name": name, "arguments": arguments}))
 
 
@@ -58,14 +58,27 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.0.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.7.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
+        # Default stdio mode exposes 4 lightweight on-demand entry tools.
+        self.assertEqual(
+            {entry["name"] for entry in listed["result"]["tools"]},
+            {"search_tools", "describe_tool", "call_tool", "app_control"},
+        )
+        # --all-tools exposes the full 17-tool catalog.
+        full_run = subprocess.run(
+            [sys.executable, str(program), "--all-tools"], input=b"\n".join(messages) + b"\n",
+            capture_output=True, check=True, timeout=20,
+        )
+        _, full_listed = [json.loads(line) for line in full_run.stdout.splitlines()]
         expected_tools = {
             "calculate", "evaluate_expression", "solve", "calculus", "matrix",
             "determinant", "solve_matrix_equation", "batch_calculate",
-            "convert_units", "date_calculate", "prepare_graph", "list_capabilities",
+            "convert_units", "date_calculate", "prepare_graph",
+            "geometry_calculate", "prepare_geometry", "evaluate_table",
+            "statistics_number_theory", "app_control", "list_capabilities",
         }
-        self.assertEqual({entry["name"] for entry in listed["result"]["tools"]}, expected_tools)
+        self.assertEqual({entry["name"] for entry in full_listed["result"]["tools"]}, expected_tools)
 
     def test_enriched_math_tools(self):
         ev = call("evaluate_expression", expression="(x^2-1)/(x-1)", operation="cancel")["result"]["structuredContent"]
@@ -123,10 +136,10 @@ class ToolTests(unittest.TestCase):
 
         caps = call("list_capabilities", section="all")["result"]["structuredContent"]
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["version"], "2.0.0")
+        self.assertEqual(caps["version"], "2.7.0")
         self.assertIn("temperature", caps["units"])
         self.assertIn("calculate", caps["categories"])
-        self.assertEqual(len(caps["tools"]), 12)
+        self.assertEqual(len(caps["tools"]), 17)
 
     def test_v2_english_defaults_steps_and_field_errors(self):
         # Default MCP output is English with optional lang="zh" and key intermediate steps.
@@ -150,9 +163,9 @@ class ToolTests(unittest.TestCase):
         self.assertIn("mode", bad_mode["error"]["message"])
         self.assertIn("solve", bad_mode["error"]["message"])
 
-        # Schema exposes explicit category enum on calculate tool.
-        listed = dispatch(request("tools/list"))["result"]["tools"]
-        calc_tool = next(t for t in listed if t["name"] == "calculate")
+        # Schema exposes explicit category enum on calculate tool via --all-tools or describe_tool.
+        described = call("describe_tool", name="calculate")["result"]["structuredContent"]["tools"]
+        calc_tool = described[0]
         self.assertIn("calculate", calc_tool["inputSchema"]["properties"]["category"]["enum"])
 
 
@@ -177,7 +190,7 @@ class MobileTransportTests(unittest.TestCase):
         self.assertEqual(post(headers, Host="example.test")[0], 403)
         status, result = post(headers)
         self.assertEqual(status, 200)
-        self.assertEqual(len(json.loads(result)["result"]["tools"]), 12)
+        self.assertEqual(len(json.loads(result)["result"]["tools"]), 4)
         client.request("GET", url.path, headers=headers)
         result = client.getresponse()
         self.assertEqual(result.status, 405)

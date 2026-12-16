@@ -1616,7 +1616,7 @@ body.dark .splash-glyph {
 
 /* ==========================================================================
    v1.7.0 · Dialog Scroll Containment, Mobile System Keyboard Toggle,
-            V2rayNG-style Update Modal & Desmos-style Slider Auto-Play
+            Update Modal & Slider Auto-Play
    ========================================================================== */
 dialog:modal {
   overscroll-behavior: contain;
@@ -1627,28 +1627,12 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Mobile System Keyboard Toggle */
-.mobile-only-toggle {
-  display: none;
-}
-
-.mobile-app .mobile-only-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-@media (pointer: coarse) {
-  .mobile-only-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-}
-
+/* Mobile System Keyboard Toggle (strictly hidden on Windows, Linux, macOS desktop) */
 .mobile-kbd-bar {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   margin-top: 6px;
 }
 
@@ -1676,7 +1660,34 @@ dialog::backdrop {
   box-shadow: 0 4px 12px rgba(84, 78, 214, 0.32);
 }
 
-/* V2rayNG-style Update Modal (Fixed Header + Pre-Release Bar + Scrollable Notes + Fixed Bottom-Right Footer) */
+.mobile-only-toggle,
+.desktop-app .mobile-only-toggle,
+.win-app .mobile-only-toggle,
+.mac-app .mobile-only-toggle,
+.linux-app .mobile-only-toggle,
+.desktop-app .mobile-kbd-bar,
+.win-app .mobile-kbd-bar,
+.mac-app .mobile-kbd-bar,
+.linux-app .mobile-kbd-bar,
+.mobile-only-toggle[hidden] {
+  display: none !important;
+}
+
+.mobile-app .mobile-only-toggle:not([hidden]) {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (pointer: coarse) and (hover: none) {
+  html:not(.desktop-app):not(.win-app):not(.mac-app):not(.linux-app) .mobile-only-toggle:not([hidden]) {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 5px;
+  }
+}
+
+/* Update Modal (Fixed Header + Pre-Release Bar + Scrollable Notes + Fixed Bottom-Right Footer) */
 .update-sheet {
   width: min(540px, 92vw);
   max-height: min(84dvh, 660px);
@@ -2006,12 +2017,27 @@ body.dark .update-prerelease-badge {
     padding-inline: 16px;
   }
   .graph-slider {
-    grid-template-columns: 32px auto minmax(0, 1fr) minmax(56px, 72px) auto auto auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .graph-slider input[type="range"] {
+    flex: 1 1 110px;
+    min-width: 90px;
+  }
+  .graph-slider input[type="number"] {
+    width: 68px;
+    flex: 0 0 68px;
+  }
+  .graph-slider-speed-group {
+    margin-left: auto;
   }
   .graph-slider-play {
     width: 32px;
     height: 32px;
     font-size: 12px;
+    flex: none;
   }
 }
 
@@ -2164,4 +2190,490 @@ body.dark .update-prerelease-badge {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
+}
+
+/* v2.7.0 Textbook Live Formula Preview */
+.live-math-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+  overflow-x: auto;
+}
+
+.live-preview-math {
+  width: 100%;
+  overflow-x: auto;
+  padding: 2px 0;
+}
+
+.live-preview-math .katex-display {
+  margin: 0.25em 0;
+  text-align: left;
+}
+
+/* v2.7.0 2D / 3D Switch & 3D Controls */
+.graph-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.graph-dim-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+  gap: 2px;
+}
+
+.graph-dim-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+
+.graph-dim-btn.active,
+.graph-dim-btn[aria-pressed="true"] {
+  color: #ffffff;
+  background: linear-gradient(135deg, #6d66eb 0%, #564fd6 100%);
+  box-shadow: 0 3px 10px rgba(86, 79, 214, 0.28);
+}
+
+.graph-3d-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.graph-3d-controls[hidden] {
+  display: none !important;
+}
+
+.graph-3d-controls .small-chip[aria-pressed="true"],
+.graph-3d-controls .small-chip.active {
+  color: #ffffff;
+  background: linear-gradient(135deg, #6d66eb 0%, #564fd6 100%);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* v2.7.0 16-Gear Slider Speed Stepper */
+.graph-slider-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.graph-speed-step {
+  min-width: 24px !important;
+  padding: 2px 5px !important;
+  font-size: 10px !important;
+}
+
+.graph-speed-step:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.graph-speed-readout {
+  min-width: 44px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* v2.7.0 Interactive Multi-Function Value Table */
+.graph-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.graph-table-batch {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+}
+
+.graph-table-batch summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.graph-table-batch .graph-table-inputs {
+  margin-top: 8px;
+  align-items: end;
+}
+
+.graph-table-scroll {
+  overflow-x: auto;
+}
+
+.graph-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.graph-table-scroll th {
+  text-align: left;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.table-col-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.table-col-title {
+  max-width: 140px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.table-input-cell {
+  padding: 4px 6px;
+  min-width: 82px;
+}
+
+.graph-table-input {
+  width: 100%;
+  min-width: 72px;
+  padding: 5px 8px;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-edge);
+  background: var(--input-bg, var(--glass-strong));
+  color: var(--ink);
+}
+
+.table-output-cell {
+  padding: 6px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.table-act-col,
+.table-act-cell {
+  width: 32px;
+  text-align: center;
+  padding: 4px;
+}
+
+.table-row-del {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-edge);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.table-row-del:hover {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+/* v2.7.0 Standalone Geometry Workspace */
+.geometry-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(290px, 0.95fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.geometry-workspace[hidden] {
+  display: none !important;
+}
+
+.geo-canvas-card,
+.geo-side-card {
+  min-width: 0;
+}
+
+.geo-param-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-height: 28px;
+}
+
+.geo-tool-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.geo-transform-params {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.geo-transform-params label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.geo-transform-params label[hidden] {
+  display: none !important;
+}
+
+.geo-transform-params input {
+  width: 74px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-strong);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.geo-stage {
+  position: relative;
+  width: 100%;
+  height: 480px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--glass-edge);
+  touch-action: none;
+}
+
+#geo-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.geo-footer-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.geo-footer-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.geo-example-select {
+  max-width: 175px;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-strong);
+  color: var(--ink);
+}
+
+.geo-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.geo-tool-group-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.geo-tool-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.geo-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-strong);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.geo-tool-btn span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.geo-tool-btn.active,
+.geo-tool-btn[aria-pressed="true"] {
+  color: #ffffff;
+  background: linear-gradient(135deg, #6d66eb 0%, #564fd6 100%);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 4px 12px rgba(84, 78, 214, 0.28);
+}
+
+.geo-tool-icon {
+  font-size: 14px;
+  line-height: 1;
+  flex: none;
+}
+
+.geo-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-edge);
+}
+
+.geo-inspector-header h3 {
+  margin: 0;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.geo-inspector-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.geo-object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.geo-empty-hint {
+  margin: 6px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.geo-obj-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+}
+
+.geo-obj-vis {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--glass-edge);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.geo-obj-vis span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.geo-obj-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.geo-obj-meta strong {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.geo-obj-meta span {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.geo-obj-del {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.geo-obj-del:hover {
+  color: #ef4444;
+}
+
+@media (max-width: 980px) {
+  .geometry-workspace {
+    grid-template-columns: 1fr;
+  }
+  .geo-stage {
+    height: 360px;
+  }
 }
