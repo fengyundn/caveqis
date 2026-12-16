@@ -372,7 +372,7 @@ button.math-key-held { background: var(--tint); color: var(--primary); }
 #graph-coordinate { overflow-wrap: anywhere; }
 .graph-editor { padding: 15px; }
 .graph-editor > .card-heading { margin-bottom: 13px; }
-.graph-row-controls { display: grid; grid-template-columns: 24px minmax(0,1fr) 26px; gap: 4px; align-items: center; }
+.graph-row-controls { display: grid; grid-template-columns: 24px 24px minmax(0,1fr) 26px; gap: 4px; align-items: center; }
 .graph-row { margin-bottom: 7px; }
 .graph-formula, .graph-slider input[type="number"] {
   min-width: 0;
