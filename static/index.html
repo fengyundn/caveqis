@@ -141,11 +141,6 @@
           </select>
         </div>
         <p id="close-behavior-hint" class="field-hint setting-row-hint" hidden></p>
-        <div class="app-setting-row" id="mcp-live-control-row">
-          <label for="mcp-live-control" data-text="允许 MCP 联动控制界面">Allow MCP live app control</label>
-          <input id="mcp-live-control" type="checkbox" role="switch" checked>
-        </div>
-        <p class="field-hint setting-row-hint" id="mcp-live-control-hint" data-text="允许本机 AI 代理通过随机令牌回环桥接在打开的窗口中直接绘图、作图或执行运算。">Allows local AI agents to plot graphs, draw geometry, or run expressions live in this window over an authenticated loopback bridge.</p>
         <div id="mcp-mobile-settings" hidden>
           <div class="app-setting-row">
             <label for="mcp-enable" data-text="开启本机 MCP">Enable local MCP</label>
@@ -334,6 +329,10 @@
               <button type="button" id="graph-table-add" class="graph-add" data-text="+ 添加行">+ Add row</button>
               <button type="button" id="graph-table-clear" class="graph-add" data-text="清空">Clear</button>
               <button type="button" id="graph-table-export" class="graph-add graph-table-export" data-text="导出 CSV">Export CSV</button>
+              <label class="graph-table-check"><input type="checkbox" id="graph-table-plot"> <span data-text="画布显示点集">Plot points</span></label>
+              <label class="graph-table-check"><input type="checkbox" id="graph-table-connect"> <span data-text="折线连接">Connect</span></label>
+              <button type="button" id="graph-table-fit-linear" class="graph-add small-fit-btn" data-text="线性拟合">Linear fit</button>
+              <button type="button" id="graph-table-fit-quad" class="graph-add small-fit-btn" data-text="二次拟合">Quadratic fit</button>
             </div>
             <details class="graph-table-batch" id="graph-table-batch">
               <summary data-text="按步长批量填充">Batch fill by step</summary>
@@ -390,6 +389,16 @@
             <select id="geo-example-select" class="geo-example-select" aria-label="Geometry examples" data-aria="几何示例"></select>
           </div>
           <div id="geo-toolbar" class="geo-toolbar"></div>
+          <div class="geo-algebra-panel" id="geo-algebra-panel">
+            <div class="geo-inspector-header">
+              <h3 data-text="参数与代数联动">Parameters &amp; algebra</h3>
+              <div class="geo-inspector-actions">
+                <button type="button" id="geo-add-slider" class="text-button" data-text="+ 滑块">+ Slider</button>
+                <button type="button" id="geo-add-expr-pt" class="text-button" data-text="+ 表达式点">+ Expr point</button>
+              </div>
+            </div>
+            <div id="geo-slider-list" class="geo-slider-list"></div>
+          </div>
           <div class="geo-inspector-header">
             <h3><span data-text="几何对象">Objects</span> <span class="history-count" id="geo-object-count">0</span></h3>
             <div class="geo-inspector-actions">

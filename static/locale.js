@@ -166,12 +166,28 @@ const englishText = {
   "请填写起点、正步长和 1～100 的行数。": "Enter a starting value, positive step, and 1 to 100 rows.",
   "请补全不等式各部分。": "Complete every part of the inequality.",
   "请补全不等号两侧表达式。": "Complete both sides of the inequality.",
-  "允许 MCP 联动控制界面": "Allow MCP live app control",
-  "允许本机 AI 代理通过随机令牌回环桥接在打开的窗口中直接绘图、作图或执行运算。": "Allows local AI agents to plot graphs, draw geometry, or run expressions live in this window over an authenticated loopback bridge.",
   "已通过 MCP 切换页面": "Switched view via MCP",
   "已通过 MCP 绘制图表": "Plotted graph via MCP",
   "已通过 MCP 更新几何画板": "Updated geometry canvas via MCP",
   "已通过 MCP 填入并计算": "Calculated via MCP",
+  "可视公式": "Visual", "源码模式": "Text",
+  "点击定位到公式输入": "Click to focus formula input",
+  "输入表达式，实时排版预览": "Enter an expression for live math typesetting.",
+  "空槽位 (Tab 跳转)": "Empty slots (Tab to jump)",
+  "点击定位到出错位置": "Click to jump to error column",
+  "曲线样式": "Curve style", "自定义颜色": "Custom color", "线型": "Line style",
+  "实线": "Solid", "虚线": "Dashed", "点线": "Dotted", "线宽": "Width", "透明度": "Opacity",
+  "画布显示点集": "Plot points", "折线连接": "Connect", "线性拟合": "Linear fit", "二次拟合": "Quadratic fit",
+  "线性拟合至少需要 2 个有效数据点。": "Linear fit requires at least 2 valid points.",
+  "二次拟合至少需要 3 个有效数据点。": "Quadratic fit requires at least 3 valid points.",
+  "数据点共线或横坐标不足，无法完成二次拟合。": "Points are collinear or lack distinct x values for quadratic fit.",
+  "列表步长不能为零。": "List step cannot be zero.",
+  "列表范围与步长方向不一致。": "List range direction does not match step sign.",
+  "参数与代数联动": "Parameters & algebra", "+ 滑块": "+ Slider", "+ 表达式点": "+ Expr point",
+  "点击「+ 滑块」添加参数，并用「+ 表达式点」驱动几何图形。": "Click '+ Slider' to add a parameter and '+ Expr point' to drive geometry algebraically.",
+  "请点击线段、直线、射线或圆以放置约束点": "Click a segment, line, ray, or circle to place a constrained point.",
+  "该点在圆内，无法作切线": "Point is inside the circle; no real tangent exists.",
+  "样式与标签": "Style & label", "标签": "Label", "显示标签": "Show label",
 };
 
 let language = "en";
@@ -246,6 +262,10 @@ function resultText(text, kind = "label") {
     [/^行变换步骤 (\d+)：交换第 (\d+) 行与第 (\d+) 行$/, ([, s, r1, r2]) => `Row operation ${s}: Swap R${r1} ↔ R${r2}`],
     [/^行变换步骤 (\d+)：第 (\d+) 行乘以 (.+)$/, ([, s, r, f]) => `Row operation ${s}: R${r} ← (${f})·R${r}`],
     [/^行变换步骤 (\d+)：第 (\d+) 行消去第 (\d+) 行主元$/, ([, s, r1, r2]) => `Row operation ${s}: Eliminate column in R${r1} using R${r2}`],
+    [/^第 (\d+) 列括号「(.+?)」不匹配：/, ([, col, tok]) => `Mismatched bracket '${tok}' at column ${col}: match (), [], and {} in order.`],
+    [/^第 (\d+) 列缺少与「(.+?)」配对的右括号：/, ([, col, tok]) => `Unclosed bracket '${tok}' at column ${col}: check matching (), [], and {}.`],
+    [/^表达式第 (\d+) 列「(.+?)」附近存在语法错误/, ([, col, tok]) => `Syntax error near '${tok}' at column ${col}: check brackets, operators, and functions.`],
+    [/^表达式第 (\d+) 列附近存在语法错误/, ([, col]) => `Syntax error near column ${col}: check brackets, operators, and functions.`],
   ];
   for (const [pattern, format] of patterns) {
     const match = text.match(pattern);

@@ -213,6 +213,10 @@ _EN_PATTERNS = (
     (re.compile(r"^交换第 (\d+) 行与第 (\d+) 行$"), lambda m: f"Swap R{m.group(1)} ↔ R{m.group(2)}"),
     (re.compile(r"^第 (\d+) 行乘以 (.+)$"), lambda m: f"R{m.group(1)} ← ({m.group(2)})·R{m.group(1)}"),
     (re.compile(r"^第 (\d+) 行消去第 (\d+) 行主元$"), lambda m: f"Eliminate column using R{m.group(2)} on R{m.group(1)}"),
+    (re.compile(r"^第 (\d+) 列括号「(.+?)」不匹配："), lambda m: f"Mismatched bracket '{m.group(2)}' at column {m.group(1)}: pair (), [], and {{}} in order."),
+    (re.compile(r"^第 (\d+) 列缺少与「(.+?)」配对的右括号："), lambda m: f"Unclosed bracket '{m.group(2)}' at column {m.group(1)}: check matching (), [], and {{}}."),
+    (re.compile(r"^表达式第 (\d+) 列「(.+?)」附近存在语法错误"), lambda m: f"Syntax error near '{m.group(2)}' at column {m.group(1)}: check brackets, operators, and functions."),
+    (re.compile(r"^表达式第 (\d+) 列附近存在语法错误"), lambda m: f"Syntax error near column {m.group(1)}: check brackets, operators, and functions."),
 )
 
 
@@ -289,6 +293,13 @@ def compute_result(data):
         outcome = {"ok": True, **compute(data)}
     except InputError as error:
         outcome = {"ok": False, "error": str(error)}
+        if getattr(error, "column", None) is not None:
+            detail = {"column": int(error.column)}
+            if getattr(error, "token", None):
+                detail["token"] = str(error.token)
+            if getattr(error, "source", None):
+                detail["source"] = str(error.source)[:240]
+            outcome["error_detail"] = detail
     except (ValueError, TypeError, NotImplementedError, ZeroDivisionError) as error:
         message = str(error).lower()
         if "invert" in message or "det == 0" in message:

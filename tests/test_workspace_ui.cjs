@@ -513,12 +513,16 @@ test("each calculation type shows its own operators and examples",()=>{
   const app=workspace();
   try {
     assert.equal(app.$(".operator-buttons"),null);
-    for (const [category,own,other] of [["integral","∫","∂"],["derivative","∂","∫"],["analysis","lim","∑"],["series","∑","lim"],["determinant","det","∑"]]) {
+    for (const [category,own,other] of [["integral","∫","∂"],["derivative","∂","∫"],["analysis","lim","∑"],["series","∑","lim"]]) {
       app.chooseType(category);
       assert.ok(app.$(`[data-operator="${own}"]`));
       assert.equal(app.$(`[data-operator="${other}"]`),null);
       assert.ok(app.$("#examples").querySelectorAll("button").length>=3);
     }
+    // Calculations -> Determinant intentionally omits the det operator button (matrix rows only)
+    app.chooseType("determinant");
+    assert.equal(app.$('[data-operator="det"]'),null);
+    assert.ok(app.$("#examples").querySelectorAll("button").length>=3);
     app.$('[data-category="equations"]').click();
     for (const symbol of ["∫","∂","df","lim","∑","Tₙ","det"]) assert.ok(app.$(`[data-operator="${symbol}"]`));
     assert.equal(app.$('[data-operator="[A]"]'),null);
@@ -1336,4 +1340,92 @@ test("v2.7.0: desktop hides system keyboard, % after ), determinant preview fix,
     assert.ok(mobile.$('[data-system-keyboard="expression"]'));
     assert.equal(mobile.$("#graph-system-keyboard").hidden, false);
   } finally { mobile.close(); }
+});
+
+test("v2.7.0 parity polish: visual formula mode, desktop keypad collapse, pinpoint errors, 2D styling/lists/table fit, geometry constraints & algebra", async () => {
+  const desk = workspace({
+    desktop: true,
+    userAgent: "Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1",
+    calculate: () => ({
+      ok: false,
+      error: "Mismatched bracket ')' at column 6: pair (), [], and {} in order.",
+      error_detail: { column: 6, token: ")", source: "sin(x))" },
+    }),
+  });
+  try {
+    // 1. Desktop collapsible keypad with persisted localStorage state
+    const collapseBtn = desk.$('[data-keypad-collapse="expression"]');
+    assert.ok(collapseBtn);
+    assert.equal(collapseBtn.getAttribute("aria-expanded"), "true");
+    collapseBtn.click();
+    assert.equal(collapseBtn.getAttribute("aria-expanded"), "false");
+    assert.ok(desk.$('[data-for="expression"]').classList.contains("is-collapsed"));
+    assert.equal(JSON.parse(desk.window.localStorage.getItem("caveqis-desktop-keypad-collapsed")), true);
+    collapseBtn.click();
+    assert.equal(JSON.parse(desk.window.localStorage.getItem("caveqis-desktop-keypad-collapsed")), false);
+
+    // 2. Dual-mode Visual Formula editor with clickable slots (and no redundant template strip or MCP live toggle)
+    assert.equal(desk.$("#mcp-live-control"), null);
+    desk.$("#toggle-visual-formula").click();
+    assert.ok(desk.$("#expression-visual-stage"));
+    assert.equal(desk.$(".visual-template-strip"), null);
+    desk.$("#expression").value = "(□)/(□)";
+    desk.$("#expression").dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.ok(desk.window.document.querySelectorAll(".visual-slot-chip").length >= 2);
+
+    // 3. Pinpoint syntax error caret box in Calculation UI
+    desk.$("#expression").value = "sin(x))";
+    desk.$("#calculate-button").click();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const caretBox = desk.$(".error-caret-box");
+    assert.ok(caretBox);
+    assert.equal(caretBox.dataset.jumpErrorCol, "6");
+
+    // 4. 2D Graphing: style popover, list curve families a=[1...4], draggable point (a,b), pinpoint row error, table fit
+    desk.$('[data-category="graph"]').click();
+    const styleBtn = desk.$('[data-graph-action="style"]');
+    assert.ok(styleBtn);
+    styleBtn.click();
+    assert.ok(desk.$(".graph-style-popover"));
+    desk.$('[data-style-line="dashed"]').click();
+    desk.$('[data-style-color="#ef4444"]').click();
+    const firstInput = desk.$("#graph-rows .graph-formula");
+    firstInput.value = "k = [1...4]";
+    firstInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(firstInput.getAttribute("aria-invalid"), "false");
+    const rows = [...desk.window.document.querySelectorAll("#graph-rows .graph-formula")];
+    rows[1].value = "y = k*x";
+    rows[1].dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(rows[1].getAttribute("aria-invalid"), "false");
+    // Pinpoint error column on bad graph row
+    desk.$("#graph-add").click();
+    const thirdInput = [...desk.window.document.querySelectorAll("#graph-rows .graph-formula")].at(-1);
+    thirdInput.value = "y = sin(x + )";
+    thirdInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(thirdInput.getAttribute("aria-invalid"), "true");
+    assert.ok(desk.$(".graph-error-jump"));
+    // Fix row 3 to a linear function and run Table Linear Fit
+    thirdInput.value = "y = 2*x + 1";
+    thirdInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    const beforeCount = desk.window.document.querySelectorAll("#graph-rows .graph-row").length;
+    desk.$("#graph-table-fit-linear").click();
+    assert.equal(desk.window.document.querySelectorAll("#graph-rows .graph-row").length, beforeCount + 1);
+    assert.equal(desk.$("#graph-table-plot").checked, true);
+
+    // 5. Geometry: point_on glider, arc, tangent, per-object style bar, sliders & algebraic expr_point
+    desk.$('[data-category="geometry"]').click();
+    assert.ok(desk.$('[data-geo-tool="point_on"]'));
+    assert.ok(desk.$('[data-geo-tool="arc"]'));
+    assert.ok(desk.$('[data-geo-tool="tangent"]'));
+    const exSel = desk.$("#geo-example-select");
+    exSel.value = "tangent_glider";
+    exSel.dispatchEvent(new desk.window.Event("change", { bubbles: true }));
+    assert.ok(desk.window.document.querySelectorAll("#geo-slider-list .geo-slider-row").length >= 1);
+    desk.$('[data-geo-action="style"]').click();
+    assert.ok(desk.$(".geo-obj-style-bar"));
+    desk.$("#geo-add-slider").click();
+    assert.ok(desk.window.document.querySelectorAll("#geo-slider-list .geo-slider-row").length >= 2);
+    desk.$("#geo-add-expr-pt").click();
+    assert.ok(Number(desk.$("#geo-object-count").textContent) >= 9);
+  } finally { desk.close(); }
 });

@@ -38,6 +38,16 @@ function migrateGraphExpression(text) {
   return converted===original ? text : converted;
 }
 
+function sanitizeGraphRowStyle(style) {
+  if (!style || typeof style !== "object") return undefined;
+  const out = {};
+  if (typeof style.color === "string" && /^#[0-9a-fA-F]{3,6}$/.test(style.color.trim())) out.color = style.color.trim();
+  if (["solid","dashed","dotted"].includes(style.lineStyle)) out.lineStyle = style.lineStyle;
+  if (Number.isFinite(Number(style.lineWidth))) out.lineWidth = Math.max(1, Math.min(6, Number(style.lineWidth)));
+  if (Number.isFinite(Number(style.opacity))) out.opacity = Math.max(0.15, Math.min(1, Number(style.opacity)));
+  return Object.keys(out).length ? out : undefined;
+}
+
 function graphStateFrom(value,strict=false) {
   if (!value || typeof value!=="object" || !Array.isArray(value.rows) || !value.rows.length ||
       (strict && (value.rows.length>graphRowLimit || ![1,graphStateVersion].includes(value.version)))) return null;
@@ -45,7 +55,8 @@ function graphStateFrom(value,strict=false) {
     if (typeof row?.text!=="string" || (strict && row.text.length>graphTextLimit)) return [];
     const source = row.text.slice(0,graphTextLimit);
     const migrated = value.version===graphStateVersion ? source : migrateGraphExpression(source);
-    return [{text:migrated,visible:row.visible!==false}];
+    const style = sanitizeGraphRowStyle(row.style);
+    return [{text:migrated,visible:row.visible!==false,...(style ? {style} : {})}];
   });
   if (!rows.length || strict && rows.length!==value.rows.length) return null;
   const sliders = Object.fromEntries(Object.entries(value.sliders || {}).filter(([key,parameter])=>

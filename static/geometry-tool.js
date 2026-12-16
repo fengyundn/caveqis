@@ -9,17 +9,20 @@ const GEO_TOOLS = [
   // Basic
   { id: "select", group: "basic", icon: "↖", en: "Select / Drag", zh: "选择 / 拖动", hintEn: "Drag free points to explore, or drag empty space to pan.", hintZh: "拖动自由点可实时联动，拖动空白处可平移画布。" },
   { id: "point", group: "basic", icon: "•", en: "Point", zh: "点", hintEn: "Click anywhere to place a point (auto-snaps to intersections).", hintZh: "点击任意位置创建点（自动吸附交点）。" },
+  { id: "point_on", group: "basic", icon: "◉", en: "Point on Obj", zh: "约束点", hintEn: "Click a segment, line, ray, or circle to lock a sliding point on it.", hintZh: "点击线段、直线、射线或圆，创建沿对象滑动的约束点。" },
   { id: "segment", group: "basic", icon: "╱", en: "Segment", zh: "线段", hintEn: "Select or place 2 points for a segment.", hintZh: "选择或点击 2 个点创建线段。" },
   { id: "line", group: "basic", icon: "↔", en: "Line", zh: "直线", hintEn: "Select or place 2 points for an infinite line.", hintZh: "选择或点击 2 个点创建直线。" },
   { id: "ray", group: "basic", icon: "↗", en: "Ray", zh: "射线", hintEn: "Select start point, then a direction point.", hintZh: "依次选择起点和方向点创建射线。" },
   { id: "vector", group: "basic", icon: "→", en: "Vector", zh: "向量", hintEn: "Select tail point, then tip point.", hintZh: "依次选择起点和终点创建向量。" },
   { id: "circle", group: "basic", icon: "○", en: "Circle", zh: "圆", hintEn: "Select center point, then a point on the circle.", hintZh: "先选圆心，再选圆上一点。" },
+  { id: "arc", group: "basic", icon: "◠", en: "Arc", zh: "圆弧", hintEn: "Select center, start point, then end direction point for an arc.", hintZh: "依次选择圆心、弧起点和弧终点方向创建圆弧。" },
   { id: "compass", group: "basic", icon: "◎", en: "Compass", zh: "圆规", hintEn: "Select 2 points for radius, then select center point.", hintZh: "先选两点定半径，再选圆心。" },
   { id: "polygon", group: "basic", icon: "⬠", en: "Polygon", zh: "多边形", hintEn: "Click vertices in order, then click the first vertex to close.", hintZh: "依次点击顶点，最后回到第一个顶点闭合。" },
   // Construct
   { id: "midpoint", group: "construct", icon: "⟐", en: "Midpoint", zh: "中点", hintEn: "Select 2 points (or a segment) for its midpoint.", hintZh: "选择 2 个点或一条线段生成中点。" },
   { id: "perpendicular", group: "construct", icon: "⊥", en: "Perpendicular", zh: "垂线", hintEn: "Select a line/segment, then a point.", hintZh: "先选一条直线/线段，再选一个点。" },
   { id: "parallel", group: "construct", icon: "∥", en: "Parallel", zh: "平行线", hintEn: "Select a line/segment, then a point.", hintZh: "先选一条直线/线段，再选一个点。" },
+  { id: "tangent", group: "construct", icon: "⟀", en: "Tangent", zh: "切线", hintEn: "Select a circle, then a point on or outside the circle.", hintZh: "先选一个圆，再选圆上或圆外一点作切线。" },
   { id: "perp_bisector", group: "construct", icon: "╂", en: "Perp. Bisector", zh: "垂直平分线", hintEn: "Select 2 points (or a segment) for its perpendicular bisector.", hintZh: "选择 2 个点或一条线段生成中垂线。" },
   { id: "angle_bisector", group: "construct", icon: "∠", en: "Angle Bisector", zh: "角平分线", hintEn: "Select 3 points (side, vertex, side) for the angle bisector.", hintZh: "依次选择边上一点、顶点和另一边上一点。" },
   { id: "intersect", group: "construct", icon: "✕", en: "Intersect", zh: "交点", hintEn: "Select 2 lines, segments, rays, or circles to mark intersections.", hintZh: "选择两条直线/线段/射线/圆生成交点。" },
@@ -94,10 +97,27 @@ const GEO_EXAMPLES = [
       { id: "dist1", type: "distance", label: "|AB|", a: "p1", b: "p3", color: "#ef4444", visible: true },
     ],
   },
+  {
+    id: "tangent_glider",
+    title: ["Glider, Tangent & Algebra", "约束滑点、切线与参数联动"],
+    sliders: [{ name: "a", value: 1.0, min: -6.28, max: 6.28, step: 0.05 }],
+    objects: [
+      { id: "o1", type: "point", label: "O", x: 0, y: 0, color: "#4f46e5", visible: true },
+      { id: "r1", type: "point", label: "R", x: 2.5, y: 0, color: "#4f46e5", visible: true },
+      { id: "c1", type: "circle", label: "⊙O", c: "o1", p: "r1", color: "#0ea5e9", visible: true },
+      { id: "g1", type: "point_on", label: "P", host: "c1", t: 0.85, color: "#ef4444", visible: true },
+      { id: "tan1", type: "tangent", label: "t", circle: "c1", p: "g1", branch: 0, color: "#10b981", dashed: true, visible: true },
+      { id: "arc1", type: "arc", label: "Arc", c: "o1", a: "r1", b: "g1", color: "#f59e0b", visible: true },
+      { id: "ep1", type: "expr_point", label: "Q(a)", xExpr: "3.6*cos(a)", yExpr: "3.6*sin(a)", color: "#8b5cf6", visible: true },
+      { id: "seg1", type: "segment", label: "PQ", a: "g1", b: "ep1", color: "#8b5cf6", dashed: true, visible: true },
+    ],
+  },
 ];
 
 let geoInitialized = false;
 let geoObjects = [];
+let geoSliders = [];
+let geoStyleEditId = null;
 let geoNextId = 1;
 let geoNextPointChar = 0;
 let geoTool = "select";
@@ -242,6 +262,98 @@ function geoPolygonMetrics(pts) {
   return { area: Math.abs(area2) * 0.5, perimeter: perim };
 }
 
+function geoProjectParamOnHost(hostGeom, wx, wy) {
+  if (!hostGeom) return 0;
+  if (hostGeom.kind === "circle") {
+    return Math.atan2(wy - hostGeom.center[1], wx - hostGeom.center[0]);
+  }
+  if (hostGeom.line) {
+    const { p1, dx, dy, len } = hostGeom.line;
+    if (len < 1e-9) return 0;
+    const ux = dx / len, uy = dy / len;
+    const proj = (wx - p1[0]) * ux + (wy - p1[1]) * uy;
+    if (hostGeom.kind === "segment" || hostGeom.kind === "vector") {
+      return Math.max(0, Math.min(1, proj / len));
+    }
+    if (hostGeom.kind === "ray") return Math.max(0, proj);
+    return proj;
+  }
+  return 0;
+}
+
+function geoPointFromHostParam(hostGeom, t) {
+  if (!hostGeom || !Number.isFinite(t)) return null;
+  if (hostGeom.kind === "circle") {
+    return [hostGeom.center[0] + hostGeom.r * Math.cos(t), hostGeom.center[1] + hostGeom.r * Math.sin(t)];
+  }
+  if (hostGeom.line) {
+    const { p1, dx, dy, len } = hostGeom.line;
+    if (len < 1e-9) return null;
+    if (hostGeom.kind === "segment" || hostGeom.kind === "vector") {
+      const clamped = Math.max(0, Math.min(1, t));
+      return [p1[0] + clamped * dx, p1[1] + clamped * dy];
+    }
+    const clamped = hostGeom.kind === "ray" ? Math.max(0, t) : t;
+    return [p1[0] + clamped * (dx / len), p1[1] + clamped * (dy / len)];
+  }
+  return null;
+}
+
+function geoTangentLines(circle, pt) {
+  const [cx, cy] = circle.center;
+  const r = circle.r;
+  const dx = pt[0] - cx, dy = pt[1] - cy;
+  const d = Math.hypot(dx, dy);
+  if (d < r - 1e-4) return [];
+  // Point on circle: single tangent perpendicular to radius
+  if (Math.abs(d - r) <= 1e-3) {
+    const p2 = [pt[0] - dy, pt[1] + dx];
+    const line = geoLineFromPoints(pt, p2);
+    return line ? [{ p1: pt, p2, line }] : [];
+  }
+  // External point: two tangent points via angle alpha = acos(r / d)
+  const baseAng = Math.atan2(dy, dx);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, r / d)));
+  const results = [];
+  for (const sign of [1, -1]) {
+    const ang = baseAng + sign * alpha;
+    const tp = [cx + r * Math.cos(ang), cy + r * Math.sin(ang)];
+    const line = geoLineFromPoints(pt, tp);
+    if (line) results.push({ p1: pt, p2: tp, line });
+  }
+  return results;
+}
+
+function geoAlgebraScope(evalMap) {
+  const scope = Object.assign(Object.create(null), { pi: Math.PI, e: Math.E });
+  for (const s of geoSliders) {
+    if (s && typeof s.name === "string" && Number.isFinite(s.value)) scope[s.name] = s.value;
+  }
+  // Expose live measurements as variables if named cleanly (e.g. single letter or safe identifier)
+  for (const obj of geoObjects) {
+    const g = evalMap.get(obj.id);
+    if (!g) continue;
+    const safe = String(obj.id || "").replace(/[^a-zA-Z0-9_]/g, "");
+    if (!safe) continue;
+    if (g.kind === "distance") scope[safe] = g.value;
+    else if (g.kind === "angle") scope[safe] = g.deg;
+    else if (g.kind === "segment") scope[safe] = g.line.len;
+    else if (g.kind === "circle") scope[safe] = g.r;
+  }
+  return scope;
+}
+
+function geoEvalExpr(raw, scope) {
+  if (typeof raw !== "string" || !raw.trim() || typeof parseGraphNumber !== "function") return NaN;
+  try {
+    const norm = normalizeGraphExpression(raw.trim());
+    if (!norm || norm.length > 120) return NaN;
+    return parseGraphNumber(norm, new Map()).evaluate(scope);
+  } catch {
+    return NaN;
+  }
+}
+
 function geoEvaluateAll() {
   const map = new Map();
   const pt = id => {
@@ -257,6 +369,15 @@ function geoEvaluateAll() {
     let g = null;
     if (obj.type === "point") {
       if (Number.isFinite(obj.x) && Number.isFinite(obj.y)) g = { kind: "point", p: [obj.x, obj.y] };
+    } else if (obj.type === "point_on") {
+      const host = map.get(obj.host);
+      const p = geoPointFromHostParam(host, Number(obj.t) || 0);
+      if (p) g = { kind: "point", p, constrained: true };
+    } else if (obj.type === "expr_point") {
+      const scope = geoAlgebraScope(map);
+      const x = geoEvalExpr(obj.xExpr, scope);
+      const y = geoEvalExpr(obj.yExpr, scope);
+      if (Number.isFinite(x) && Number.isFinite(y)) g = { kind: "point", p: [x, y], algebraic: true };
     } else if (obj.type === "midpoint") {
       const a = pt(obj.a), b = pt(obj.b);
       if (a && b) g = { kind: "point", p: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5] };
@@ -269,6 +390,25 @@ function geoEvaluateAll() {
       if (c && p) {
         const r = Math.hypot(p[0] - c[0], p[1] - c[1]);
         if (r > 1e-9) g = { kind: "circle", center: c, r };
+      }
+    } else if (obj.type === "arc") {
+      const c = pt(obj.c), a = pt(obj.a), b = pt(obj.b);
+      if (c && a && b) {
+        const r = Math.hypot(a[0] - c[0], a[1] - c[1]);
+        if (r > 1e-9) {
+          const startAng = Math.atan2(a[1] - c[1], a[0] - c[0]);
+          const endAng = Math.atan2(b[1] - c[1], b[0] - c[0]);
+          let sweep = endAng - startAng;
+          while (sweep < 0) sweep += Math.PI * 2;
+          g = { kind: "arc", center: c, r, startAng, endAng, sweep, arcLen: r * sweep };
+        }
+      }
+    } else if (obj.type === "tangent") {
+      const circle = map.get(obj.circle), p = pt(obj.p);
+      if (circle?.kind === "circle" && p) {
+        const lines = geoTangentLines(circle, p);
+        const chosen = lines[obj.branch || 0] || lines[0];
+        if (chosen) g = { kind: "line", p1: chosen.p1, p2: chosen.p2, line: chosen.line };
       }
     } else if (obj.type === "compass") {
       const r1 = pt(obj.r1), r2 = pt(obj.r2), c = pt(obj.c);
@@ -375,7 +515,7 @@ function geoSyncUndoButtons() {
 }
 
 function geoPersist() {
-  storage.set(GEO_STORAGE_KEY, { version: 1, view: geoView, showGrid: geoShowGrid, snapGrid: geoSnapGrid, objects: geoObjects });
+  storage.set(GEO_STORAGE_KEY, { version: 1, view: geoView, showGrid: geoShowGrid, snapGrid: geoSnapGrid, objects: geoObjects, sliders: geoSliders });
 }
 
 function geoFormatNum(v) {
@@ -386,10 +526,13 @@ function geoFormatNum(v) {
 
 function geoObjectSummary(obj, g) {
   if (!g) return tr("未定义");
-  if (g.kind === "point") return `(${geoFormatNum(g.p[0])}, ${geoFormatNum(g.p[1])})`;
+  if (g.kind === "point") return obj.type === "expr_point"
+    ? `(${obj.xExpr}, ${obj.yExpr}) = (${geoFormatNum(g.p[0])}, ${geoFormatNum(g.p[1])})`
+    : `(${geoFormatNum(g.p[0])}, ${geoFormatNum(g.p[1])})`;
   if (g.kind === "segment") return `L = ${geoFormatNum(g.line.len)}`;
   if (g.kind === "vector") return `(${geoFormatNum(g.p2[0] - g.p1[0])}, ${geoFormatNum(g.p2[1] - g.p1[1])})`;
   if (g.kind === "circle") return `r = ${geoFormatNum(g.r)}, S = ${geoFormatNum(Math.PI * g.r * g.r)}`;
+  if (g.kind === "arc") return `L = ${geoFormatNum(g.arcLen)}, ${(g.sweep * 180 / Math.PI).toFixed(1)}°`;
   if (g.kind === "polygon") {
     const m = g.area !== undefined ? g : geoPolygonMetrics(g.pts);
     return `S = ${geoFormatNum(m.area)}, P = ${geoFormatNum(m.perimeter)}`;
@@ -630,22 +773,37 @@ function drawGeometry() {
       ctx.fill();
       ctx.strokeStyle = color;
       ctx.lineWidth = isSel ? 3.2 : 2.1;
+      if (obj.dashed) ctx.setLineDash([6, 4]);
       ctx.stroke();
-      // Draw area centroid badge
-      const cx = g.pts.reduce((s, p) => s + p[0], 0) / g.pts.length;
-      const cy = g.pts.reduce((s, p) => s + p[1], 0) / g.pts.length;
-      const [lx, ly] = geoWorldToScreen(canvas, cx, cy);
-      const m = g.area !== undefined ? g : geoPolygonMetrics(g.pts);
-      ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
-      ctx.fillStyle = color;
-      ctx.fillText(`S=${geoFormatNum(m.area)}`, lx - 18, ly + 4);
+      ctx.setLineDash([]);
+      if (obj.showLabel !== false) {
+        const cx = g.pts.reduce((s, p) => s + p[0], 0) / g.pts.length;
+        const cy = g.pts.reduce((s, p) => s + p[1], 0) / g.pts.length;
+        const [lx, ly] = geoWorldToScreen(canvas, cx, cy);
+        const m = g.area !== undefined ? g : geoPolygonMetrics(g.pts);
+        ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+        ctx.fillStyle = color;
+        ctx.fillText(`S=${geoFormatNum(m.area)}`, lx - 18, ly + 4);
+      }
     } else if (g.kind === "circle") {
       const [cx, cy] = geoWorldToScreen(canvas, g.center[0], g.center[1]);
       ctx.beginPath();
       ctx.arc(cx, cy, g.r * geoView.scale, 0, Math.PI * 2);
       ctx.strokeStyle = color;
       ctx.lineWidth = isSel ? 3.2 : 2.1;
+      if (obj.dashed) ctx.setLineDash([6, 4]);
       ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (g.kind === "arc") {
+      const [cx, cy] = geoWorldToScreen(canvas, g.center[0], g.center[1]);
+      ctx.beginPath();
+      // Canvas y is inverted, so counterclockwise world angle maps to anticlockwise=true with negated angles
+      ctx.arc(cx, cy, g.r * geoView.scale, -g.startAng, -(g.startAng + g.sweep), true);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isSel ? 3.8 : 2.8;
+      if (obj.dashed) ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     } else if (g.kind === "segment" || g.kind === "vector") {
       const [ax, ay] = geoWorldToScreen(canvas, g.p1[0], g.p1[1]);
       const [bx, by] = geoWorldToScreen(canvas, g.p2[0], g.p2[1]);
@@ -653,7 +811,9 @@ function drawGeometry() {
       ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
       ctx.strokeStyle = color;
       ctx.lineWidth = isSel ? 3.4 : 2.3;
+      if (obj.dashed) ctx.setLineDash([6, 4]);
       ctx.stroke();
+      ctx.setLineDash([]);
       if (g.kind === "vector") {
         const ang = Math.atan2(by - ay, bx - ax);
         ctx.fillStyle = color;
@@ -670,7 +830,8 @@ function drawGeometry() {
       ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
       ctx.strokeStyle = color;
       ctx.lineWidth = isSel ? 3.0 : 1.9;
-      if (["perp_bisector", "angle_bisector", "perpendicular", "parallel"].includes(obj.type)) {
+      const defaultDashed = ["perp_bisector", "angle_bisector", "perpendicular", "parallel", "tangent"].includes(obj.type);
+      if (obj.dashed !== undefined ? obj.dashed : defaultDashed) {
         ctx.setLineDash([6, 4]);
       }
       ctx.stroke();
@@ -742,9 +903,16 @@ function drawGeometry() {
     const g = geoEvalCache.get(obj.id);
     if (!g || g.kind !== "point") continue;
     const [px, py] = geoWorldToScreen(canvas, g.p[0], g.p[1]);
-    const isFree = obj.type === "point";
+    const isFree = obj.type === "point" || obj.type === "point_on";
     const isSel = selectedIds.has(obj.id) || geoHover?.obj?.id === obj.id;
     const r = isSel ? 7 : (isFree ? 5.5 : 4.8);
+    if (obj.type === "point_on") {
+      ctx.beginPath();
+      ctx.arc(px, py, r + 2.6, 0, Math.PI * 2);
+      ctx.strokeStyle = obj.color || "#4f46e5";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fillStyle = obj.color || "#4f46e5";
@@ -752,7 +920,7 @@ function drawGeometry() {
     ctx.lineWidth = isFree ? 2.2 : 1.5;
     ctx.strokeStyle = bg;
     ctx.stroke();
-    if (obj.label) {
+    if (obj.label && obj.showLabel !== false) {
       ctx.font = "600 12px system-ui, -apple-system, sans-serif";
       ctx.fillStyle = textColor;
       ctx.fillText(obj.label, px + 8, py - 7);
@@ -777,6 +945,60 @@ function geoHandleToolClick(canvas, sx, sy, touch) {
   if (geoTool === "point") {
     geoPushUndo();
     geoGetOrCreatePoint(canvas, sx, sy, touch);
+    geoPending = [];
+    geoPersist();
+    renderGeoInspector();
+    drawGeometry();
+    return;
+  }
+
+  if (geoTool === "point_on") {
+    const hostHit = geoFindHit(canvas, sx, sy, (_, g) => Boolean(g.line || g.kind === "circle"), touch);
+    if (!hostHit) {
+      toast("请点击线段、直线、射线或圆以放置约束点");
+      return;
+    }
+    const [wx, wy] = geoScreenToWorld(canvas, sx, sy);
+    const t = geoProjectParamOnHost(hostHit.g, wx, wy);
+    commit({ id: geoNewId("g"), type: "point_on", label: geoNextPointLabel(), host: hostHit.obj.id, t, color: "#ef4444", visible: true });
+    return;
+  }
+
+  if (geoTool === "arc") {
+    const pid = geoGetOrCreatePoint(canvas, sx, sy, touch);
+    geoPending.push(pid);
+    if (geoPending.length === 3) {
+      const [c, a, b] = geoPending;
+      commit({ id: geoNewId("arc"), type: "arc", label: "◠", c, a, b, color: geoNextColor(), visible: true });
+    } else {
+      geoPersist();
+      renderGeoInspector();
+      drawGeometry();
+    }
+    return;
+  }
+
+  if (geoTool === "tangent") {
+    if (geoPending.length === 0) {
+      const circHit = geoFindHit(canvas, sx, sy, (_, g) => g.kind === "circle", touch);
+      if (circHit) { geoPending.push(circHit.obj.id); drawGeometry(); }
+      return;
+    }
+    const pid = geoGetOrCreatePoint(canvas, sx, sy, touch);
+    const circleId = geoPending[0];
+    const circ = geoEvalCache.get(circleId);
+    const ptGeom = geoEvalCache.get(pid);
+    const lines = circ && ptGeom ? geoTangentLines(circ, ptGeom.p) : [];
+    if (!lines.length) {
+      geoPending = [];
+      toast("该点在圆内，无法作切线");
+      drawGeometry();
+      return;
+    }
+    geoPushUndo();
+    lines.forEach((_, branch) => {
+      geoObjects.push({ id: geoNewId("tan"), type: "tangent", label: `t${branch + 1}`, circle: circleId, p: pid, branch, color: "#10b981", dashed: true, visible: true });
+    });
     geoPending = [];
     geoPersist();
     renderGeoInspector();
@@ -967,6 +1189,23 @@ function renderGeoToolbar() {
   setGeoTool(geoTool);
 }
 
+function renderGeoSliders() {
+  const host = geoEl("geo-slider-list");
+  if (!host) return;
+  if (!geoSliders.length) {
+    host.innerHTML = `<p class="geo-empty-hint">${escapeHTML(tr("点击「+ 滑块」添加参数，并用「+ 表达式点」驱动几何图形。"))}</p>`;
+    return;
+  }
+  host.innerHTML = geoSliders.map((s, idx) => `
+    <div class="geo-slider-row" data-geo-slider="${idx}">
+      <label class="mono">${escapeHTML(s.name)}</label>
+      <input type="range" data-geo-slider-range="${idx}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.value}">
+      <input type="number" class="mono geo-slider-num" data-geo-slider-num="${idx}" value="${geoFormatNum(s.value)}" step="${s.step}">
+      <button type="button" class="geo-obj-del" data-geo-slider-del="${idx}" aria-label="${escapeHTML(tr("删除"))}">×</button>
+    </div>
+  `).join("");
+}
+
 function renderGeoInspector() {
   const list = geoEl("geo-object-list");
   if (!list) return;
@@ -981,11 +1220,24 @@ function renderGeoInspector() {
     const g = geoEvalCache.get(obj.id);
     const summary = geoObjectSummary(obj, g);
     const name = obj.label || tr(GEO_TOOLS.find(t => t.id === obj.type)?.zh || obj.type);
-    return `<div class="geo-obj-row" data-geo-id="${escapeHTML(obj.id)}">
+    const styleOpen = geoStyleEditId === obj.id;
+    const stylePanel = styleOpen ? `<div class="geo-obj-style-bar" data-geo-style-for="${escapeHTML(obj.id)}">
+      <div class="graph-style-swatches">
+        ${GEO_PALETTE.map(c => `<button type="button" class="style-swatch${(obj.color || "").toLowerCase()===c ? " active" : ""}" style="background:${c}" data-geo-color="${c}"></button>`).join("")}
+        <input type="color" class="style-color-input" data-geo-color-input="${escapeHTML(obj.id)}" value="${geoSanitizeColor(obj.color)}">
+      </div>
+      <div class="geo-style-controls">
+        <label class="geo-style-label-edit"><span>${escapeHTML(tr("标签"))}</span><input type="text" data-geo-label-input="${escapeHTML(obj.id)}" value="${escapeHTML(obj.label || "")}" maxlength="24"></label>
+        <label><input type="checkbox" data-geo-dashed="${escapeHTML(obj.id)}" ${obj.dashed ? "checked" : ""}> ${escapeHTML(tr("虚线"))}</label>
+        <label><input type="checkbox" data-geo-show-label="${escapeHTML(obj.id)}" ${obj.showLabel !== false ? "checked" : ""}> ${escapeHTML(tr("显示标签"))}</label>
+      </div>
+    </div>` : "";
+    return `<div class="geo-obj-item" data-geo-id="${escapeHTML(obj.id)}"><div class="geo-obj-row">
       <button type="button" class="geo-obj-vis" data-geo-action="toggle" aria-pressed="${obj.visible}" title="${escapeHTML(tr("显示或隐藏"))}"><span style="background:${geoSanitizeColor(obj.color)};opacity:${obj.visible ? 1 : 0.25}"></span></button>
       <div class="geo-obj-meta"><strong>${escapeHTML(name)}</strong><span class="mono">${escapeHTML(summary)}</span></div>
+      <button type="button" class="geo-obj-style-btn${styleOpen ? " active" : ""}" data-geo-action="style" aria-expanded="${styleOpen}" title="${escapeHTML(tr("样式与标签"))}">⋯</button>
       <button type="button" class="geo-obj-del" data-geo-action="delete" aria-label="${escapeHTML(tr("删除"))}" title="${escapeHTML(tr("删除"))}">×</button>
-    </div>`;
+    </div>${stylePanel}</div>`;
   }).join("");
 }
 
@@ -994,10 +1246,13 @@ function loadGeoExample(exampleId) {
   if (!ex) return;
   geoPushUndo();
   geoObjects = JSON.parse(JSON.stringify(ex.objects));
+  geoSliders = Array.isArray(ex.sliders) ? JSON.parse(JSON.stringify(ex.sliders)) : [];
+  geoStyleEditId = null;
   geoNextId = geoObjects.length + 10;
   geoPending = [];
   geoView = { cx: 0, cy: 0, scale: 52 };
   geoPersist();
+  renderGeoSliders();
   renderGeoInspector();
   drawGeometry();
 }
@@ -1009,9 +1264,10 @@ function geoSanitizeColor(raw) {
 function geoSanitizeObject(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const allowedTypes = new Set([
-    "point", "midpoint", "segment", "line", "ray", "vector", "circle", "compass",
-    "polygon", "perpendicular", "parallel", "perp_bisector", "angle_bisector",
-    "intersect", "distance", "angle", "reflect", "rotate", "translate", "dilate",
+    "point", "point_on", "expr_point", "midpoint", "segment", "line", "ray", "vector",
+    "circle", "arc", "compass", "polygon", "perpendicular", "parallel", "tangent",
+    "perp_bisector", "angle_bisector", "intersect", "distance", "angle",
+    "reflect", "rotate", "translate", "dilate",
   ]);
   if (typeof raw.id !== "string" || !raw.id.trim() || raw.id.length > 40) return null;
   if (!allowedTypes.has(raw.type)) return null;
@@ -1022,20 +1278,38 @@ function geoSanitizeObject(raw) {
     color: geoSanitizeColor(raw.color),
     visible: raw.visible !== false,
   };
-  for (const numKey of ["x", "y", "angleDeg", "factor"]) {
+  if (typeof raw.dashed === "boolean") clean.dashed = raw.dashed;
+  if (typeof raw.showLabel === "boolean") clean.showLabel = raw.showLabel;
+  for (const numKey of ["x", "y", "t", "angleDeg", "factor"]) {
     if (Number.isFinite(Number(raw[numKey])) && Math.abs(Number(raw[numKey])) <= 1e6) {
       clean[numKey] = Number(raw[numKey]);
     }
   }
   if (raw.branch === 0 || raw.branch === 1) clean.branch = raw.branch;
-  for (const refKey of ["a", "b", "c", "p", "v", "r1", "r2", "ref", "target", "axis", "center", "vec"]) {
+  for (const refKey of ["a", "b", "c", "p", "v", "r1", "r2", "ref", "host", "circle", "target", "axis", "center", "vec"]) {
     if (typeof raw[refKey] === "string" && raw[refKey].length <= 40) clean[refKey] = raw[refKey];
+  }
+  for (const exprKey of ["xExpr", "yExpr"]) {
+    if (typeof raw[exprKey] === "string" && raw[exprKey].length <= 120) clean[exprKey] = raw[exprKey];
   }
   if (Array.isArray(raw.points)) {
     clean.points = raw.points.filter(id => typeof id === "string" && id.length <= 40).slice(0, 32);
   }
   if (clean.type === "point" && (!Number.isFinite(clean.x) || !Number.isFinite(clean.y))) return null;
   return clean;
+}
+
+function geoSanitizeSliders(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.slice(0, 12).flatMap(s => {
+    if (!s || typeof s.name !== "string" || !/^[a-zA-Z][\w]{0,11}$/.test(s.name)) return [];
+    const val = Number(s.value);
+    const min = Number.isFinite(Number(s.min)) ? Number(s.min) : -10;
+    const max = Number.isFinite(Number(s.max)) ? Number(s.max) : 10;
+    const step = Number.isFinite(Number(s.step)) && Number(s.step) > 0 ? Number(s.step) : 0.1;
+    if (!Number.isFinite(val) || min >= max) return [];
+    return [{ name: s.name, value: val, min, max, step }];
+  });
 }
 
 function applyGeometryDocument(doc, replace = true) {
@@ -1045,6 +1319,8 @@ function applyGeometryDocument(doc, replace = true) {
   if (!incoming.length) return false;
   geoPushUndo();
   geoObjects = replace ? incoming : [...geoObjects, ...incoming].slice(0, 200);
+  if (Array.isArray(doc.sliders)) geoSliders = geoSanitizeSliders(doc.sliders);
+  else if (replace) geoSliders = [];
   if (doc.view && Number.isFinite(doc.view.scale)) {
     geoView = {
       cx: Number.isFinite(doc.view.cx) ? doc.view.cx : 0,
@@ -1054,7 +1330,9 @@ function applyGeometryDocument(doc, replace = true) {
   }
   geoNextId = geoObjects.length + 10;
   geoPending = [];
+  geoStyleEditId = null;
   geoPersist();
+  renderGeoSliders();
   renderGeoInspector();
   drawGeometry();
   return true;
@@ -1066,12 +1344,14 @@ function renderGeometryTool() {
     const saved = storage.get(GEO_STORAGE_KEY, null);
     if (saved && Array.isArray(saved.objects) && saved.objects.length) {
       geoObjects = saved.objects;
+      geoSliders = geoSanitizeSliders(saved.sliders);
       if (saved.view) Object.assign(geoView, saved.view);
       geoShowGrid = saved.showGrid !== false;
       geoSnapGrid = Boolean(saved.snapGrid);
       geoNextId = geoObjects.length + 10;
     } else {
       geoObjects = JSON.parse(JSON.stringify(GEO_EXAMPLES[0].objects));
+      geoSliders = [];
       geoNextId = geoObjects.length + 10;
     }
     bindGeoEvents();
@@ -1088,6 +1368,7 @@ function renderGeometryTool() {
     );
   }
   renderGeoToolbar();
+  renderGeoSliders();
   renderGeoInspector();
   geoSyncUndoButtons();
   requestAnimationFrame(drawGeometry);
@@ -1138,10 +1419,10 @@ function bindGeoEvents() {
 
     if (geoTool === "select") {
       geoEvaluateAll();
-      const hit = geoFindHit(canvas, sx, sy, o => o.type === "point", touch);
+      const hit = geoFindHit(canvas, sx, sy, o => o.type === "point" || o.type === "point_on", touch);
       if (hit) {
         geoPushUndo();
-        geoDrag = { mode: "point", obj: hit.obj, moved: false };
+        geoDrag = { mode: hit.obj.type === "point_on" ? "point_on" : "point", obj: hit.obj, moved: false };
       } else {
         geoDrag = { mode: "pan", start: [sx, sy], view: { ...geoView }, moved: false };
       }
@@ -1176,6 +1457,17 @@ function bindGeoEvents() {
       drawGeometry();
       return;
     }
+    if (geoDrag?.mode === "point_on") {
+      const [wx, wy] = geoScreenToWorld(canvas, sx, sy);
+      const hostGeom = geoEvalCache.get(geoDrag.obj.host);
+      if (hostGeom) {
+        geoDrag.obj.t = geoProjectParamOnHost(hostGeom, wx, wy);
+        geoDrag.moved = true;
+        renderGeoInspector();
+        drawGeometry();
+      }
+      return;
+    }
     if (geoDrag?.mode === "pan") {
       geoView.cx = geoDrag.view.cx - (sx - geoDrag.start[0]) / geoView.scale;
       geoView.cy = geoDrag.view.cy + (sy - geoDrag.start[1]) / geoView.scale;
@@ -1207,6 +1499,18 @@ function bindGeoEvents() {
   }
 
   geoEl("geo-object-list")?.addEventListener("click", e => {
+    const colorBtn = e.target.closest("[data-geo-color]");
+    if (colorBtn) {
+      const id = colorBtn.closest("[data-geo-id]")?.dataset.geoId;
+      const obj = geoObjects.find(o => o.id === id);
+      if (obj) {
+        obj.color = geoSanitizeColor(colorBtn.dataset.geoColor);
+        geoPersist();
+        renderGeoInspector();
+        drawGeometry();
+      }
+      return;
+    }
     const btn = e.target.closest("[data-geo-action]");
     if (!btn) return;
     const id = btn.closest("[data-geo-id]")?.dataset.geoId;
@@ -1214,13 +1518,111 @@ function bindGeoEvents() {
     if (idx < 0) return;
     if (btn.dataset.geoAction === "toggle") {
       geoObjects[idx].visible = !geoObjects[idx].visible;
+    } else if (btn.dataset.geoAction === "style") {
+      geoStyleEditId = geoStyleEditId === id ? null : id;
     } else {
       geoPushUndo();
+      if (geoStyleEditId === id) geoStyleEditId = null;
       geoObjects.splice(idx, 1);
     }
     geoPersist();
     renderGeoInspector();
     drawGeometry();
+  });
+
+  geoEl("geo-object-list")?.addEventListener("input", e => {
+    const id = e.target.closest("[data-geo-id]")?.dataset.geoId;
+    const obj = geoObjects.find(o => o.id === id);
+    if (!obj) return;
+    if (e.target.dataset.geoColorInput) {
+      obj.color = geoSanitizeColor(e.target.value);
+      geoPersist();
+      drawGeometry();
+    } else if (e.target.dataset.geoLabelInput !== undefined) {
+      obj.label = e.target.value.slice(0, 24);
+      geoPersist();
+      drawGeometry();
+    }
+  });
+
+  geoEl("geo-object-list")?.addEventListener("change", e => {
+    const id = e.target.closest("[data-geo-id]")?.dataset.geoId;
+    const obj = geoObjects.find(o => o.id === id);
+    if (!obj) return;
+    if (e.target.dataset.geoDashed !== undefined) {
+      obj.dashed = e.target.checked;
+      geoPersist();
+      drawGeometry();
+    } else if (e.target.dataset.geoShowLabel !== undefined) {
+      obj.showLabel = e.target.checked;
+      geoPersist();
+      drawGeometry();
+    }
+  });
+
+  geoEl("geo-add-slider")?.addEventListener("click", () => {
+    if (geoSliders.length >= 12) return;
+    const names = ["a", "b", "c", "k", "r", "t", "m", "n", "p", "q", "u", "v"];
+    const used = new Set(geoSliders.map(s => s.name));
+    const name = names.find(n => !used.has(n)) || `p${geoSliders.length + 1}`;
+    geoSliders.push({ name, value: 1, min: -6, max: 6, step: 0.1 });
+    geoPersist();
+    renderGeoSliders();
+    renderGeoInspector();
+    drawGeometry();
+  });
+
+  geoEl("geo-add-expr-pt")?.addEventListener("click", () => {
+    if (!geoSliders.length) {
+      geoSliders.push({ name: "a", value: 1, min: -6.28, max: 6.28, step: 0.05 });
+    }
+    const pName = geoSliders[0].name;
+    geoPushUndo();
+    geoObjects.push({
+      id: geoNewId("ep"),
+      type: "expr_point",
+      label: `P(${pName})`,
+      xExpr: `3*cos(${pName})`,
+      yExpr: `3*sin(${pName})`,
+      color: "#8b5cf6",
+      visible: true,
+    });
+    geoPersist();
+    renderGeoSliders();
+    renderGeoInspector();
+    drawGeometry();
+  });
+
+  geoEl("geo-slider-list")?.addEventListener("input", e => {
+    const idx = Number(e.target.dataset.geoSliderRange ?? e.target.dataset.geoSliderNum);
+    if (!Number.isInteger(idx) || !geoSliders[idx]) return;
+    const val = Number(e.target.value);
+    if (!Number.isFinite(val)) return;
+    geoSliders[idx].value = val;
+    const row = e.target.closest("[data-geo-slider]");
+    if (e.target.dataset.geoSliderRange !== undefined) {
+      const num = row?.querySelector("[data-geo-slider-num]");
+      if (num) num.value = geoFormatNum(val);
+    } else {
+      const rng = row?.querySelector("[data-geo-slider-range]");
+      if (rng) rng.value = String(val);
+    }
+    geoPersist();
+    renderGeoInspector();
+    drawGeometry();
+  });
+
+  geoEl("geo-slider-list")?.addEventListener("click", e => {
+    const del = e.target.closest("[data-geo-slider-del]");
+    if (!del) return;
+    const idx = Number(del.dataset.geoSliderDel);
+    if (idx >= 0 && idx < geoSliders.length) {
+      geoSliders.splice(idx, 1);
+      geoPersist();
+      renderGeoSliders();
+      renderGeoInspector();
+      drawGeometry();
+    }
   });
 
   geoEl("geo-undo")?.addEventListener("click", () => {
@@ -1274,7 +1676,7 @@ function bindGeoEvents() {
     link.click();
   });
   geoEl("geo-export-json")?.addEventListener("click", () => {
-    const data = JSON.stringify({ format: "caveqis-geometry", version: 1, view: geoView, objects: geoObjects }, null, 2);
+    const data = JSON.stringify({ format: "caveqis-geometry", version: 1, view: geoView, sliders: geoSliders, objects: geoObjects }, null, 2);
     graphDownload("caveqis-geometry.json", data, "application/json");
   });
   geoEl("geo-import-json")?.addEventListener("click", () => geoEl("geo-import-file")?.click());

@@ -136,6 +136,8 @@ history = trimHistory(history.map(migrateEntry).filter(entry => entry && Object.
 let latestResult = null;
 let lastAnswerText = String(storage.get("caveqis-last-ans", "") || "");
 const matrixGridMode = { A: false, B: false };
+let desktopKeypadCollapsed = Boolean(storage.get("caveqis-desktop-keypad-collapsed", false));
+let visualFormulaMode = Boolean(storage.get("caveqis-visual-formula-mode", false));
 let busy = false;
 let revision = 0;
 let toastTimer;
@@ -186,12 +188,13 @@ function collectPreviewData() {
 
 function updateLiveMathPreview() {
   const preview = $("#expression-preview");
-  if (!preview) return;
   const data = collectPreviewData();
   const latex = window.formulaPreview?.formToPreviewLatex
     ? window.formulaPreview.formToPreviewLatex(category, data, matrixEquationDraft)
     : expressionToPreviewLatex(data.expression || "");
-  if (!latex) {
+  updateVisualFormulaStage(latex);
+  if (!preview) return;
+  if (!latex || (visualFormulaMode && $("#expression-visual-stage"))) {
     preview.hidden = true;
     preview.textContent = "";
     return;
@@ -203,6 +206,55 @@ function updateLiveMathPreview() {
     mathEl = preview.querySelector(".live-preview-math");
   }
   math(mathEl, latex, true);
+}
+
+function findFormulaSlots(value) {
+  const slots = [];
+  const str = String(value || "");
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === "□") slots.push({ index: i, length: 1, label: `#${slots.length + 1}` });
+  }
+  return slots;
+}
+
+function jumpToFormulaSlot(field, reverse = false) {
+  if (!field) return false;
+  const slots = findFormulaSlots(field.value);
+  if (!slots.length) return false;
+  const pos = field.selectionEnd ?? 0;
+  let nextSlot;
+  if (reverse) {
+    const start = field.selectionStart ?? 0;
+    nextSlot = [...slots].reverse().find(s => s.index < start) || slots[slots.length - 1];
+  } else {
+    nextSlot = slots.find(s => s.index >= pos) || slots[0];
+  }
+  mathInput.focusVirtualInput(field);
+  field.setSelectionRange(nextSlot.index, nextSlot.index + nextSlot.length);
+  return true;
+}
+
+function updateVisualFormulaStage(latex) {
+  const stage = $("#expression-visual-stage");
+  if (!stage) return;
+  const expr = $("#expression");
+  const mathBox = stage.querySelector(".visual-formula-render");
+  const slotsBox = stage.querySelector(".visual-formula-slots");
+  if (mathBox) {
+    if (latex) math(mathBox, latex, true);
+    else mathBox.innerHTML = `<span class="visual-formula-placeholder">${escapeHTML(tr("输入表达式，实时排版预览"))}</span>`;
+  }
+  if (slotsBox && expr) {
+    const slots = findFormulaSlots(expr.value);
+    if (!slots.length) {
+      slotsBox.hidden = true;
+      slotsBox.innerHTML = "";
+    } else {
+      slotsBox.hidden = false;
+      slotsBox.innerHTML = `<span class="visual-slot-hint">${escapeHTML(tr("空槽位 (Tab 跳转)"))}:</span>` +
+        slots.map((slot, idx) => `<button type="button" class="small-chip visual-slot-chip" data-select-slot="${slot.index}" data-slot-target="expression">□ ${idx + 1}</button>`).join("");
+    }
+  }
 }
 
 function parseMatrixText(raw) {
@@ -257,7 +309,13 @@ function syncMatrixTextareaFromGrid(letter) {
 
 function expression(d, label, example) {
   const angle = category === "calculate" ? `<span class="angle-switch" aria-label="${tr("三角函数角度单位")}">${["rad","deg"].map(unit=>`<button type="button" data-angle="${unit}" class="${d.angle===unit ? "active" : ""}" aria-pressed="${d.angle===unit}">${unit.toUpperCase()}</button>`).join("")}</span>` : "";
-  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div><textarea id="expression" name="expression" class="expression-input" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : 3}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea></div>`;
+  const visualBar = visualFormulaMode
+    ? `<div id="expression-visual-stage" class="visual-formula-stage">
+        <div class="visual-formula-render" title="${escapeHTML(tr("点击定位到公式输入"))}"></div>
+        <div class="visual-formula-slots" hidden></div>
+      </div>`
+    : "";
+  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button visual-mode-toggle${visualFormulaMode ? " active" : ""}" id="toggle-visual-formula" aria-pressed="${visualFormulaMode}">${tr(visualFormulaMode ? "源码模式" : "可视公式")}</button><button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div>${visualBar}<textarea id="expression" name="expression" class="expression-input${visualFormulaMode ? " is-visual-companion" : ""}" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : (visualFormulaMode ? 2 : 3)}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea></div>`;
 }
 function keypad(target, kind="math", compact=false) {
   const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["%","%"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"],["Ans","Ans"]];
@@ -276,12 +334,15 @@ function keypad(target, kind="math", compact=false) {
   const fieldLabel = document.querySelector(`label[for="${target}"]`).textContent.trim();
   const backspace = `<button type="button" data-edit="backspace" data-target="${target}" aria-label="${tr("退格")}">⌫</button>`;
   const options = kind === "math" ? `<details class="more-math"><summary>${tr("更多函数与符号")}</summary><div class="keypad">${buttons(more)}</div></details>` : "";
-  const hasOperators = target === "expression" || category === "determinant" && ["matrixA","matrixB"].includes(target);
+  const hasOperators = target === "expression";
   const mobileDigits = kind === "math" ? `<div class="mobile-digit-strip" role="group" aria-label="${tr("数字键盘")}">${buttons(compactDigits)}</div>` : "";
-  const sysKbdBtn = mathInput.isMobileKeypadMode(document)
+  const isMobile = mathInput.isMobileKeypadMode(document);
+  const startCollapsed = !isMobile && kind === "math" && desktopKeypadCollapsed;
+  const collapseLabel = tr(startCollapsed ? "展开键盘" : "隐藏键盘");
+  const kbdBar = isMobile
     ? `<div class="mobile-kbd-bar"><button type="button" class="mobile-kbd-toggle" data-system-keyboard="${target}" aria-pressed="false" title="${tr("切换系统键盘")}"><span aria-hidden="true">⌨</span><span>${tr("系统键盘")}</span></button><button type="button" class="mobile-kbd-toggle mobile-kbd-collapse" data-keypad-collapse="${target}" aria-expanded="true" title="${tr("隐藏键盘")}"><span aria-hidden="true">▾</span><span>${tr("隐藏键盘")}</span></button></div>`
-    : "";
-  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${sysKbdBtn}<div class="math-keypad-body">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div></div>`;
+    : (kind === "math" ? `<div class="desktop-kbd-bar"><button type="button" class="desktop-kbd-collapse" data-keypad-collapse="${target}" aria-expanded="${!startCollapsed}" title="${escapeHTML(collapseLabel)}"><span aria-hidden="true">${startCollapsed ? "▸" : "▾"}</span><span>${escapeHTML(collapseLabel)}</span></button></div>` : "");
+  return `<div class="math-keypad${startCollapsed ? " is-collapsed" : ""}" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${kbdBar}<div class="math-keypad-body">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div></div>`;
 }
 function operatorTemplates() {
   const d=drafts[category];
@@ -293,7 +354,6 @@ function operatorTemplates() {
     derivative:[["d/dx",`diff(,${variable})`,"一阶导数"],["∂",`∂(,${variable})`,"偏导数"],["∂²",`∂(,${variable},2)`,"二阶偏导数"],["df","totaldiff(,x,y)","全微分"]],
     analysis:[["lim",`lim(,${variable},${d.point || "0"})`,"极限"]],
     series:[["∑",`∑(,${index},${d.lower || "1"},${d.upper || "10"})`,"有限级数求和"],["∑∞",`∑(,${index},${d.lower || "1"},oo)`,"无穷级数求和"],["Tₙ",`series(,${variable},${d.point || "0"},${d.order || "6"})`,"级数展开"]],
-    determinant:[["det","det([□,2],[3,4])","行列式"]],
   };
   if (category === "equations") {
     return [
@@ -302,7 +362,7 @@ function operatorTemplates() {
       ...presets.analysis,
       ...presets.series.filter(([label]) => label !== "Tₙ"),
       ["Tₙ", "trunc(,x,0,6)", "截断级数"],
-      ...presets.determinant,
+      ["det", "det([□,2],[3,4])", "行列式"],
     ];
   }
   return presets[category] || [];
@@ -637,7 +697,19 @@ function renderResult(result) {
     storage.set("caveqis-last-ans", lastAnswerText);
   }
   if (!result.ok) {
-    $("#result-content").innerHTML = `<div class="result-error"><strong>${tr("暂时无法完成这次计算")}</strong><br>${escapeHTML(resultText(result.error,"error"))}</div>`;
+    let caretHtml = "";
+    const detail = result.error_detail;
+    if (detail && Number.isInteger(detail.column) && detail.column >= 1) {
+      const src = String(detail.source || $("#expression")?.value || "");
+      const idx = Math.min(Math.max(0, detail.column - 1), Math.max(0, src.length));
+      const before = src.slice(Math.max(0, idx - 24), idx);
+      const badChar = src.slice(idx, idx + Math.max(1, (detail.token || "").length));
+      const after = src.slice(idx + badChar.length, idx + badChar.length + 24);
+      const pad = " ".repeat(before.length);
+      const colLabel = language === "zh" ? `第 ${detail.column} 列` : `col ${detail.column}`;
+      caretHtml = `<button type="button" class="error-caret-box mono" data-jump-error-col="${detail.column}" title="${escapeHTML(tr("点击定位到出错位置"))}"><span class="error-caret-line">${escapeHTML(before)}<mark>${escapeHTML(badChar || " ")}</mark>${escapeHTML(after)}</span><span class="error-caret-ptr">${escapeHTML(pad)}^ ${escapeHTML(colLabel)}</span></button>`;
+    }
+    $("#result-content").innerHTML = `<div class="result-error"><strong>${tr("暂时无法完成这次计算")}</strong><br>${escapeHTML(resultText(result.error,"error"))}${caretHtml}</div>`;
     return;
   }
   const notes = [...new Set((result.notes || []).map(note => resultText(note,"note")))];
@@ -808,6 +880,42 @@ document.addEventListener("click",event=>{
   }
   const angleButton = event.target.closest("[data-angle]");
   if (angleButton) { collect(); drafts[category].angle=angleButton.dataset.angle; renderFields(); }
+  const visualToggle = event.target.closest("#toggle-visual-formula");
+  if (visualToggle) {
+    collect();
+    visualFormulaMode = !visualFormulaMode;
+    storage.set("caveqis-visual-formula-mode", visualFormulaMode);
+    renderFields();
+    const expr = $("#expression");
+    if (expr) mathInput.focusVirtualInput(expr);
+    return;
+  }
+  const slotBtn = event.target.closest("[data-select-slot]");
+  if (slotBtn) {
+    const field = document.getElementById(slotBtn.dataset.slotTarget || "expression");
+    const idx = Number(slotBtn.dataset.selectSlot);
+    if (field && Number.isInteger(idx) && idx >= 0) {
+      mathInput.focusVirtualInput(field);
+      field.setSelectionRange(idx, Math.min(field.value.length, idx + 1));
+    }
+    return;
+  }
+  const jumpErr = event.target.closest("[data-jump-error-col]");
+  if (jumpErr) {
+    const col = Number(jumpErr.dataset.jumpErrorCol);
+    const field = $("#expression") || $("#matrixA");
+    if (field && Number.isInteger(col) && col >= 1) {
+      const idx = Math.max(0, Math.min(field.value.length, col - 1));
+      field.focus();
+      field.setSelectionRange(idx, Math.min(field.value.length, idx + 1));
+    }
+    return;
+  }
+  if (event.target.closest(".visual-formula-render")) {
+    const field = $("#expression");
+    if (field && !jumpToFormulaSlot(field, false)) mathInput.focusVirtualInput(field);
+    return;
+  }
   const collapseBtn = event.target.closest("[data-keypad-collapse]");
   if (collapseBtn) {
     const pad = collapseBtn.closest(".math-keypad");
@@ -819,6 +927,22 @@ document.addEventListener("click",event=>{
       const spans = collapseBtn.querySelectorAll("span");
       if (spans[0]) spans[0].textContent = collapsed ? "▸" : "▾";
       if (spans[1]) spans[1].textContent = label;
+      if (!mathInput.isMobileKeypadMode(document)) {
+        desktopKeypadCollapsed = collapsed;
+        storage.set("caveqis-desktop-keypad-collapsed", collapsed);
+        for (const other of $$(".math-keypad")) {
+          if (other === pad) continue;
+          other.classList.toggle("is-collapsed", collapsed);
+          const btn = other.querySelector("[data-keypad-collapse]");
+          if (btn) {
+            btn.setAttribute("aria-expanded", String(!collapsed));
+            btn.title = label;
+            const s = btn.querySelectorAll("span");
+            if (s[0]) s[0].textContent = collapsed ? "▸" : "▾";
+            if (s[1]) s[1].textContent = label;
+          }
+        }
+      }
     }
     return;
   }
@@ -1059,6 +1183,15 @@ $("#copy-result").addEventListener("click",async()=>{
 });
 $("#send-result-graph").addEventListener("click",()=>sendResultToGraph(latestResult));
 document.addEventListener("keydown",event=>{
+  if (event.key==="Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const active = document.activeElement;
+    if (active && (active.id === "expression" || active.classList?.contains("graph-formula")) && active.value.includes("□")) {
+      if (jumpToFormulaSlot(active, event.shiftKey)) {
+        event.preventDefault();
+        return;
+      }
+    }
+  }
   if ((event.ctrlKey||event.metaKey)&&event.key==="Enter"&&!$("#help-dialog").open&&!utilityPage) {event.preventDefault();calculate();}
   if (event.key==="Escape") closeNavigation();
 });
@@ -1800,8 +1933,6 @@ navigate(Object.hasOwn(utilityViews,initialRoute) ? initialRoute : category,fals
 renderHistory();
 renderGuide();
 renderServiceState();
-const mcpLiveControlToggle = $("#mcp-live-control");
-let mcpLiveControlEnabled = storage.get("caveqis-mcp-live-control", true) !== false;
 let liveBridgeTimer = null;
 let liveBridgeBusy = false;
 
@@ -1898,7 +2029,7 @@ async function handleLiveBridgeCommand(cmd) {
 }
 
 async function pollLiveBridgeOnce() {
-  if (!mcpLiveControlEnabled || document.hidden || liveBridgeBusy) return;
+  if (document.hidden || liveBridgeBusy) return;
   liveBridgeBusy = true;
   try {
     const res = await platformRequest("api/live/poll");
@@ -1926,27 +2057,11 @@ function stopLiveBridgePoller() {
   }
 }
 
-if (mcpLiveControlToggle) {
-  mcpLiveControlToggle.checked = mcpLiveControlEnabled;
-  mcpLiveControlToggle.addEventListener("change", event => {
-    mcpLiveControlEnabled = Boolean(event.target.checked);
-    storage.set("caveqis-mcp-live-control", mcpLiveControlEnabled);
-    if (!mcpLiveControlEnabled) stopLiveBridgePoller();
-    else if (serviceState === "ready") startLiveBridgePoller();
-  });
-}
-if (document.documentElement.classList.contains("mobile-app")) {
-  const row = $("#mcp-live-control-row");
-  const hint = $("#mcp-live-control-hint");
-  if (row) row.hidden = true;
-  if (hint) hint.hidden = true;
-}
-
 platformRequest("api/health").then(r=>r.json()).then(data=>{
   if(!data.ok)throw new Error("unavailable");
   serviceState="ready";
   renderServiceState();
-  if (data.liveBridge === true && mcpLiveControlEnabled) {
+  if (data.liveBridge === true) {
     startLiveBridgePoller();
   }
 }).catch(()=>{

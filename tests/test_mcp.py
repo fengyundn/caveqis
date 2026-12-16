@@ -168,6 +168,42 @@ class ToolTests(unittest.TestCase):
         calc_tool = described[0]
         self.assertIn("calculate", calc_tool["inputSchema"]["properties"]["category"]["enum"])
 
+    def test_v270_pinpoint_errors_and_new_graph_geometry_schemas(self):
+        # Pinpoint syntax error carries column & token metadata
+        err_calc = call("evaluate_expression", expression="sin(x))")["result"]["structuredContent"]
+        self.assertFalse(err_calc["ok"])
+        self.assertIn("error_detail", err_calc)
+        self.assertEqual(err_calc["error_detail"]["column"], 7)
+        self.assertEqual(err_calc["error_detail"]["token"], ")")
+
+        # prepare_graph supports per-row styles and list curve families
+        styled = call(
+            "prepare_graph",
+            expressions=["k = [1...4]", "y = k*x"],
+            styles=[{}, {"color": "#ef4444", "lineStyle": "dashed", "lineWidth": 3, "opacity": 0.85}],
+        )["result"]["structuredContent"]
+        self.assertEqual(styled["rows"][1]["style"]["lineStyle"], "dashed")
+        self.assertEqual(styled["rows"][1]["style"]["color"], "#ef4444")
+
+        # prepare_geometry supports point_on, arc, tangent, expr_point, dashed, showLabel, and sliders
+        geo = call(
+            "prepare_geometry",
+            sliders=[{"name": "a", "value": 1.0, "min": -6, "max": 6, "step": 0.1}],
+            objects=[
+                {"id": "o1", "type": "point", "x": 0, "y": 0, "label": "O"},
+                {"id": "r1", "type": "point", "x": 2, "y": 0, "label": "R"},
+                {"id": "c1", "type": "circle", "c": "o1", "p": "r1"},
+                {"id": "g1", "type": "point_on", "host": "c1", "t": 1.0, "label": "P"},
+                {"id": "t1", "type": "tangent", "circle": "c1", "p": "g1", "dashed": True, "showLabel": False},
+                {"id": "arc1", "type": "arc", "c": "o1", "a": "r1", "b": "g1"},
+                {"id": "ep1", "type": "expr_point", "xExpr": "3*cos(a)", "yExpr": "3*sin(a)"},
+            ],
+        )["result"]["structuredContent"]
+        self.assertTrue(geo["ok"])
+        self.assertEqual(len(geo["sliders"]), 1)
+        self.assertEqual(geo["objects"][4]["dashed"], True)
+        self.assertEqual(geo["objects"][4]["showLabel"], False)
+
 
 class MobileTransportTests(unittest.TestCase):
     def test_authentication_and_token_rotation(self):

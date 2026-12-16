@@ -198,12 +198,31 @@ BATCH_INPUT = {
     "lang": LANG,
 }
 
+GRAPH_ROW_STYLE = {
+    "type": "object",
+    "properties": {
+        "color": {"type": "string", "maxLength": 16},
+        "lineStyle": {"enum": ["solid", "dashed", "dotted"]},
+        "lineWidth": {"type": "number", "minimum": 1, "maximum": 6},
+        "opacity": {"type": "number", "minimum": 0.15, "maximum": 1},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+
 GRAPH_INPUT = {
     "expressions": {
         "type": "array",
         "items": {"type": "string", "maxLength": 300},
         "minItems": 1,
         "maxItems": 16,
+    },
+    "styles": {
+        "type": "array",
+        "items": GRAPH_ROW_STYLE,
+        "minItems": 0,
+        "maxItems": 16,
+        "description": "Optional per-expression curve style (color, lineStyle, lineWidth, opacity).",
     },
     "title": {"type": "string", "maxLength": 60},
     "sliders": {
@@ -294,15 +313,19 @@ PREPARE_GEOMETRY_OBJ = {
     "properties": {
         "id": {"type": "string", "maxLength": 40},
         "type": {"enum": [
-            "point", "midpoint", "segment", "line", "ray", "vector", "circle", "compass",
-            "polygon", "perpendicular", "parallel", "perp_bisector", "angle_bisector",
-            "intersect", "distance", "angle", "reflect", "rotate", "translate", "dilate",
+            "point", "point_on", "expr_point", "midpoint", "segment", "line", "ray", "vector",
+            "circle", "arc", "compass", "polygon", "perpendicular", "parallel", "tangent",
+            "perp_bisector", "angle_bisector", "intersect", "distance", "angle",
+            "reflect", "rotate", "translate", "dilate",
         ]},
         "label": {"type": "string", "maxLength": 40},
         "color": {"type": "string", "maxLength": 24},
         "visible": BOOL,
+        "dashed": BOOL,
+        "showLabel": BOOL,
         "x": FINITE_NUMBER,
         "y": FINITE_NUMBER,
+        "t": FINITE_NUMBER,
         "a": {"type": "string", "maxLength": 40},
         "b": {"type": "string", "maxLength": 40},
         "c": {"type": "string", "maxLength": 40},
@@ -311,10 +334,14 @@ PREPARE_GEOMETRY_OBJ = {
         "r1": {"type": "string", "maxLength": 40},
         "r2": {"type": "string", "maxLength": 40},
         "ref": {"type": "string", "maxLength": 40},
+        "host": {"type": "string", "maxLength": 40},
+        "circle": {"type": "string", "maxLength": 40},
         "target": {"type": "string", "maxLength": 40},
         "axis": {"type": "string", "maxLength": 40},
         "center": {"type": "string", "maxLength": 40},
         "vec": {"type": "string", "maxLength": 40},
+        "xExpr": {"type": "string", "maxLength": 120},
+        "yExpr": {"type": "string", "maxLength": 120},
         "branch": {"type": "integer", "minimum": 0, "maximum": 1},
         "angleDeg": {"type": "number", "minimum": -36000, "maximum": 36000},
         "factor": {"type": "number", "minimum": -1e6, "maximum": 1e6},
@@ -324,12 +351,32 @@ PREPARE_GEOMETRY_OBJ = {
     "additionalProperties": False,
 }
 
+PREPARE_GEOMETRY_SLIDER = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "maxLength": 16},
+        "value": FINITE_NUMBER,
+        "min": FINITE_NUMBER,
+        "max": FINITE_NUMBER,
+        "step": {"type": "number", "minimum": 0.0001, "maximum": 1000},
+    },
+    "required": ["name", "value"],
+    "additionalProperties": False,
+}
+
 PREPARE_GEOMETRY_INPUT = {
     "objects": {
         "type": "array",
         "items": PREPARE_GEOMETRY_OBJ,
         "minItems": 1,
         "maxItems": 100,
+    },
+    "sliders": {
+        "type": "array",
+        "items": PREPARE_GEOMETRY_SLIDER,
+        "minItems": 0,
+        "maxItems": 12,
+        "description": "Optional embedded parameter sliders driving algebraic points in Geometry.",
     },
     "view": {
         "type": "object",
@@ -541,11 +588,13 @@ APP_CONTROL_INPUT = {
         "minItems": 1,
         "maxItems": 16,
     },
+    "styles": GRAPH_INPUT["styles"],
     "sliders": {
         "type": "object",
         "additionalProperties": {"type": "number", "minimum": -1e6, "maximum": 1e6},
         "maxProperties": 24,
     },
+    "geoSliders": PREPARE_GEOMETRY_INPUT["sliders"],
     "view": {
         "type": "object",
         "additionalProperties": FINITE_NUMBER,
@@ -671,8 +720,9 @@ def _describe_invalid(name, value, schema):
     if kind == "array":
         if not isinstance(value, list):
             return f"Field '{name}' must be an array."
-        if not (schema["minItems"] <= len(value) <= schema["maxItems"]):
-            return f"Field '{name}' must contain between {schema['minItems']} and {schema['maxItems']} items."
+        min_items = schema.get("minItems", 0)
+        if not (min_items <= len(value) <= schema["maxItems"]):
+            return f"Field '{name}' must contain between {min_items} and {schema['maxItems']} items."
         for idx, entry in enumerate(value):
             err = _describe_invalid(f"{name}[{idx}]", entry, schema["items"])
             if err:
@@ -1155,13 +1205,16 @@ def _run_prepare_geometry(arguments):
     view = {"cx": 0, "cy": 0, "scale": 52}
     if "view" in arguments:
         view.update(arguments["view"])
-    return tool_result({
+    doc_out = {
         "ok": True,
         "format": "caveqis-geometry",
         "version": 1,
         "view": view,
         "objects": objects,
-    })
+    }
+    if "sliders" in arguments:
+        doc_out["sliders"] = [dict(s) for s in arguments["sliders"]]
+    return tool_result(doc_out)
 
 
 def _run_evaluate_table(arguments):
@@ -1625,10 +1678,17 @@ def _run_app_control(arguments):
         rows = [v.strip() for v in arguments["expressions"]]
         if not all(rows):
             raise ValueError("Each expression in 'expressions' must be non-empty.")
+        styles = arguments.get("styles") or []
+        doc_rows = []
+        for idx, v in enumerate(rows):
+            row_entry = {"text": v, "visible": True}
+            if idx < len(styles) and isinstance(styles[idx], dict) and styles[idx]:
+                row_entry["style"] = dict(styles[idx])
+            doc_rows.append(row_entry)
         doc = {
             "version": 2,
             "mode": arguments.get("mode", "2d"),
-            "rows": [{"text": v, "visible": True} for v in rows],
+            "rows": doc_rows,
             "sliders": dict(arguments.get("sliders", {})),
             "view": {"x": 0, "y": 0, "span": 13, "xSpan": 0, "ySpan": 0, **(arguments.get("view") or {})},
             "settings": {"tMin": 0, "tMax": math.tau, "thetaMin": 0, "thetaMax": math.tau},
@@ -1650,7 +1710,12 @@ def _run_app_control(arguments):
     if action == "draw_geometry":
         if "objects" not in arguments:
             raise ValueError("app_control(action='draw_geometry') requires 'objects'.")
-        prep = _run_prepare_geometry({"objects": arguments["objects"], **({"view": arguments["view"]} if "view" in arguments else {})})
+        prep_args = {"objects": arguments["objects"]}
+        if "view" in arguments:
+            prep_args["view"] = arguments["view"]
+        if "geoSliders" in arguments:
+            prep_args["sliders"] = arguments["geoSliders"]
+        prep = _run_prepare_geometry(prep_args)
         doc = prep["structuredContent"]
         bridge = _send_live_bridge_command("draw_geometry", {"document": doc, "replace": arguments.get("replace", True)}, wait_seconds=4.0)
         return tool_result({
@@ -1751,9 +1816,16 @@ def call_tool(params):
         options = {"grid": True, "intersections": True, "trace": True}
         if "options" in arguments:
             options.update(arguments["options"])
+        styles = arguments.get("styles") or []
+        doc_rows = []
+        for idx, value in enumerate(rows):
+            row_entry = {"text": value, "visible": True}
+            if idx < len(styles) and isinstance(styles[idx], dict) and styles[idx]:
+                row_entry["style"] = dict(styles[idx])
+            doc_rows.append(row_entry)
         document = {
             "version": 2,
-            "rows": [{"text": value, "visible": True} for value in rows],
+            "rows": doc_rows,
             "sliders": dict(arguments.get("sliders", {})),
             "view": view,
             "settings": settings,
