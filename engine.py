@@ -12,7 +12,11 @@ from sympy.core.function import AppliedUndef
 
 
 class InputError(ValueError):
-    pass
+    def __init__(self, message, *, column=None, token=None, source=None):
+        super().__init__(message)
+        self.column = column
+        self.token = token
+        self.source = source
 
 
 FUNCTIONS = {
@@ -188,19 +192,31 @@ def arithmetic_groups(text):
     """Treat (), [] and {} as grouping, never as Python containers/indexing."""
     opening, closing = "([{", ")]}"
     stack, output = [], []
-    for char in text:
+    for index, char in enumerate(text):
         if char in opening:
-            stack.append(char)
+            stack.append((char, index + 1))
             output.append("(")
         elif char in closing:
-            if not stack or opening.index(stack[-1]) != closing.index(char):
-                raise InputError("括号不匹配：请让 ()、[]、{} 成对，并按正确顺序嵌套。")
+            if not stack or opening.index(stack[-1][0]) != closing.index(char):
+                col = index + 1
+                raise InputError(
+                    f"第 {col} 列括号「{char}」不匹配：请让 ()、[]、{{}} 成对，并按正确顺序嵌套。",
+                    column=col,
+                    token=char,
+                    source=text,
+                )
             stack.pop()
             output.append(")")
         else:
             output.append(char)
     if stack:
-        raise InputError("缺少右括号：请检查 ()、[]、{} 是否完整配对。")
+        open_char, col = stack[-1]
+        raise InputError(
+            f"第 {col} 列缺少与「{open_char}」配对的右括号：请检查 ()、[]、{{}} 是否完整配对。",
+            column=col,
+            token=open_char,
+            source=text,
+        )
     return "".join(output)
 
 
@@ -238,6 +254,64 @@ def wraps_entire_square_group(text):
             if not stack:
                 return index == len(text) - 1
     return False
+
+
+def expand_percent_tokens(tokens, function_names, source_text=""):
+    """Expand postfix percent operators (x% -> (x / 100)) on tokenized input."""
+    if not any(t.string == "%" for t in tokens):
+        return tokens
+    items = []
+    for token in tokens:
+        if token.string != "%":
+            items.append((token.type, token.string, token.start))
+            continue
+        col = token.start[1] + 1 if token.start else None
+        if not items:
+            raise InputError(
+                "百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。",
+                column=col,
+                token="%",
+                source=source_text,
+            )
+        last_type, last_str, _ = items[-1]
+        if last_str == ")":
+            depth = 0
+            start = len(items) - 1
+            while start >= 0:
+                if items[start][1] == ")":
+                    depth += 1
+                elif items[start][1] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                start -= 1
+            if depth != 0:
+                raise InputError(
+                    "百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。",
+                    column=col,
+                    token="%",
+                    source=source_text,
+                )
+            if start > 0 and items[start - 1][0] == tokenize.NAME and items[start - 1][1] in function_names:
+                start -= 1
+            unit = items[start:]
+            del items[start:]
+        elif last_type in (tokenize.NUMBER, tokenize.NAME):
+            unit = [items.pop()]
+        else:
+            raise InputError(
+                "百分号 % 须紧跟在数字、变量或括号表达式后，例如 50%、(a+b)%。",
+                column=col,
+                token="%",
+                source=source_text,
+            )
+        pos = token.start
+        items.append((tokenize.OP, "(", pos))
+        items.extend(unit)
+        items.append((tokenize.OP, "/", pos))
+        items.append((tokenize.NUMBER, "100", pos))
+        items.append((tokenize.OP, ")", pos))
+    return [tokenize.TokenInfo(tok_type, tok_str, tok_pos, tok_pos, "") for tok_type, tok_str, tok_pos in items]
 
 
 def bounded_int(value, lo, hi, label):
@@ -281,11 +355,12 @@ class Parser:
             raise InputError("请先填写表达式。")
         if len(text) > 1800:
             raise InputError("单个表达式不能超过 1800 个字符。")
-        text = normalize_math_text(text).strip()
-        text = arithmetic_groups(text)
+        original_text = normalize_math_text(text).strip()
+        text = arithmetic_groups(original_text)
         text, has_dms = expand_dms_syntax(text)
         self.last_dms_used = has_dms
         text = re.sub(r"√\s*(?=\()", "sqrt", text).replace("^", "**")
+        token_spans = []
         try:
             # Support 2x, 2(x+1), and (x+1)(x-1); multi-letter names stay intact.
             tokens = [t for t in tokenize.generate_tokens(io.StringIO(text).readline)
@@ -293,8 +368,10 @@ class Parser:
             calculus = any(t.type == tokenize.NAME and FUNCTION_ALIASES.get(t.string,t.string) in CALCULUS_NAMES for t in tokens)
             applied_functions = self.allow_functions or calculus
             function_names = FUNCTION_NAMES | (SYMBOLIC_FUNCTION_NAMES if applied_functions else set())
+            tokens = expand_percent_tokens(tokens, function_names, original_text)
             output = []
             previous = None
+            norm_pos = 0
             for token in tokens:
                 if previous:
                     end_value = previous.type in (tokenize.NUMBER, tokenize.NAME) or previous.string == ")"
@@ -302,12 +379,54 @@ class Parser:
                     function_call = previous.type == tokenize.NAME and token.string == "(" and previous.string in function_names
                     if end_value and start_value and not function_call:
                         output.append("*")
-                output.append(token.string)
+                        col = (token.start[1] + 1) if token.start else 1
+                        token_spans.append((norm_pos, norm_pos + 1, col, "*"))
+                        norm_pos += 2
+                col = (token.start[1] + 1) if token.start else 1
+                tok_str = token.string
+                output.append(tok_str)
+                token_spans.append((norm_pos, norm_pos + len(tok_str), col, tok_str))
+                norm_pos += len(tok_str) + 1
                 previous = token
             normalized = " ".join(output)
             tree = ast.parse(normalized, mode="eval")
-        except (SyntaxError, tokenize.TokenError, IndentationError):
-            raise InputError("表达式格式有误，请检查括号、运算符和函数写法。") from None
+        except (SyntaxError, tokenize.TokenError, IndentationError) as err:
+            col = None
+            bad_tok = None
+            if isinstance(err, SyntaxError) and err.offset and token_spans:
+                target_off = max(0, int(err.offset) - 1)
+                best = None
+                for start_n, end_n, src_col, src_tok in token_spans:
+                    if start_n <= target_off <= end_n:
+                        best = (src_col, src_tok)
+                        break
+                    if start_n <= target_off:
+                        best = (src_col, src_tok)
+                if best is None:
+                    best = (token_spans[-1][2], token_spans[-1][3])
+                col, bad_tok = best
+            elif isinstance(err, tokenize.TokenError) and len(err.args) >= 2 and isinstance(err.args[1], tuple):
+                col = int(err.args[1][1]) + 1
+                if 0 <= col - 1 < len(original_text):
+                    bad_tok = original_text[col - 1]
+            if col is not None:
+                col = max(1, min(col, max(1, len(original_text))))
+                tok_display = bad_tok or (original_text[col - 1] if col - 1 < len(original_text) else "")
+                if tok_display == "**":
+                    tok_display = "^"
+                if tok_display:
+                    raise InputError(
+                        f"表达式第 {col} 列「{tok_display}」附近存在语法错误，请检查括号、运算符和函数写法。",
+                        column=col,
+                        token=tok_display,
+                        source=original_text,
+                    ) from None
+                raise InputError(
+                    f"表达式第 {col} 列附近存在语法错误，请检查括号、运算符和函数写法。",
+                    column=col,
+                    source=original_text,
+                ) from None
+            raise InputError("表达式格式有误，请检查括号、运算符和函数写法。", source=original_text) from None
         if sum(1 for _ in ast.walk(tree)) > 350:
             raise InputError("表达式过于复杂，请拆分计算。")
         self.outer_operator = FUNCTION_ALIASES.get(tree.body.func.id,tree.body.func.id) if isinstance(tree.body,ast.Call) and isinstance(tree.body.func,ast.Name) else None

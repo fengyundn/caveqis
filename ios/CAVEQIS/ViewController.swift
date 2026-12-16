@@ -308,7 +308,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
     }
 
     private func checkForUpdates(id: Int, includePrerelease: Bool) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.7.0"
         let endpoint = includePrerelease
             ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
             : "https://api.github.com/repos/fengyundn/caveqis/releases/latest"

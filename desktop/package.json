@@ -1,7 +1,7 @@
 {
   "name": "caveqis",
   "productName": "CAVEQIS",
-  "version": "2.0.0",
+  "version": "2.7.0",
   "private": true,
   "description": "CAVEQIS offline mathematical toolbox",
   "homepage": "https://github.com/fengyundn/caveqis",
@@ -17,7 +17,10 @@
     "electron-builder": "26.18.0"
   },
   "overrides": {
-    "minimatch@>=7.0.0 <11.0.12": "11.0.12"
+    "minimatch@>=7.0.0 <11.0.12": "11.0.12",
+    "tar": "^8.1.9",
+    "glob": "^15.0.5",
+    "semver@>=7.0.0 <7.8.6": "^7.8.6"
   },
   "build": {
     "appId": "xyz.caveqis.desktop",

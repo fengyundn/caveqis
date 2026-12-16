@@ -50,7 +50,13 @@ const graphAssignmentPattern = new RegExp(String.raw`^(${graphVariablePattern})\
 const graphAliasPattern = new RegExp(`(?:${Object.keys(graphAliases).join("|")})(?=\\s*\\()`,"g");
 const graphFactorials = [1];
 for (let i=1;i<=170;i++) graphFactorials.push(i*graphFactorials[i-1]);
-const graphError = message => new Error(message);
+const graphError = (message, column = null, token = null, source = null) => {
+  const err = new Error(message);
+  if (Number.isInteger(column) && column >= 1) err.column = column;
+  if (token) err.token = String(token);
+  if (typeof source === "string" && source) err.source = source;
+  return err;
+};
 const graphCondition = (a, op, b) => Number.isFinite(a) && Number.isFinite(b) && (
   op === "=" ? a === b : op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b
 );
@@ -205,42 +211,47 @@ function parseGraphNumber(source, definitions) {
     const number = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/.exec(rest);
     if (number) {
       const value = Number(number[0]);
-      if (!Number.isFinite(value)) throw graphError("绘图数字超出范围。");
-      tokens.push({kind:"number",value});
+      if (!Number.isFinite(value)) throw graphError("绘图数字超出范围。", position + 1, number[0], source);
+      tokens.push({kind:"number",value,pos:position,raw:number[0]});
       position += number[0].length;
       continue;
     }
     const word = /^([a-z][a-z0-9]*)\s*\(/.exec(rest)?.[1];
     if (word && (Object.hasOwn(graphFunctions,word) || Object.hasOwn(graphCalculusCosts,word) || definitions.has(word))) {
-      tokens.push({kind:"function",value:word});
+      tokens.push({kind:"function",value:word,pos:position,raw:word});
       position += word.length;
       continue;
     }
-    if (word && word.length >= 3 && word !== "theta") throw graphError("无法识别绘图函数。");
+    if (word && word.length >= 3 && word !== "theta") throw graphError("无法识别绘图函数。", position + 1, word, source);
     const name = /^(theta|pi|[a-z]_[a-z0-9]+|[a-z]|[\p{Script=Han}α-ω][\p{Script=Han}α-ω0-9_]{0,23})/u.exec(rest);
     if (name) {
-      tokens.push({kind:"name",value:name[0]});
+      tokens.push({kind:"name",value:name[0],pos:position,raw:name[0]});
       position += name[0].length;
       continue;
     }
-    if ("+-*/^(),![]".includes(rest[0])) {
-      tokens.push({kind:rest[0],value:rest[0]});
+    if ("+-*/^(),![]%".includes(rest[0])) {
+      tokens.push({kind:rest[0],value:rest[0],pos:position,raw:rest[0]});
       position++;
       continue;
     }
-    throw graphError("绘图表达式含无法识别的符号。");
+    throw graphError("绘图表达式含无法识别的符号。", position + 1, rest[0], source);
   }
   let cursor = 0;
   const peek = () => tokens[cursor]?.kind;
+  const peekToken = () => tokens[cursor];
   const advance = () => { work += current.multiplier; return tokens[cursor++]; };
   const take = token => peek() === token && advance();
   const need = token => {
-    if (!take(token)) throw graphError("请检查绘图表达式的括号和参数。");
+    if (!take(token)) {
+      const cur = peekToken();
+      const col = cur ? cur.pos + 1 : Math.max(1, source.length);
+      throw graphError("请检查绘图表达式的括号和参数。", col, cur?.raw || token, source);
+    }
   };
 
   function atom() {
     const token = advance();
-    if (!token) throw graphError("请补全绘图表达式。");
+    if (!token) throw graphError("请补全绘图表达式。", Math.max(1, source.length), "", source);
     if (token.kind === "number") return () => token.value;
     if (token.kind === "name") {
       const name = token.value;
@@ -253,7 +264,7 @@ function parseGraphNumber(source, definitions) {
       need(token.kind === "(" ? ")" : "]");
       return value;
     }
-    if (token.kind !== "function") throw graphError("请检查绘图表达式的运算符。");
+    if (token.kind !== "function") throw graphError("请检查绘图表达式的运算符。", token.pos + 1, token.raw, source);
     const name = token.value;
     const args = [];
     need("(");
@@ -321,12 +332,16 @@ function parseGraphNumber(source, definitions) {
     if (take("+")) return unary();
     if (take("-")) { const right = unary(); return scope => -right(scope); }
     let left = atom();
-    while (take("!")) {
+    while (peek() === "!" || peek() === "%") {
       const inner = left;
-      left = scope => {
-        const n = inner(scope);
-        return graphFactorials[n] ?? NaN;
-      };
+      if (take("!")) {
+        left = scope => {
+          const n = inner(scope);
+          return graphFactorials[n] ?? NaN;
+        };
+      } else if (take("%")) {
+        left = scope => inner(scope) / 100;
+      }
     }
     if (!take("^")) return left;
     const right = unary();
@@ -355,8 +370,42 @@ function parseGraphNumber(source, definitions) {
   }
 
   const evaluate = sum();
-  if (cursor !== tokens.length) throw graphError("请检查绘图表达式的括号和参数。");
+  if (cursor !== tokens.length) {
+    const cur = peekToken();
+    throw graphError("请检查绘图表达式的括号和参数。", cur ? cur.pos + 1 : Math.max(1, source.length), cur?.raw || "", source);
+  }
   return {evaluate,variables:usage.variables,calls:usage.calls,cost:work};
+}
+
+function parseGraphListAssignment(source) {
+  const m = new RegExp(String.raw`^(${graphVariablePattern})\s*=\s*\[([^\[\]]+)\]$`, "u").exec(source);
+  if (!m) return null;
+  const name = m[1];
+  if (["e","x","y","r","t","theta","pi"].includes(name)) return null;
+  const inner = m[2].trim();
+  if (!inner) return null;
+  // Support [a...b] or [a, b...c] arithmetic progression or explicit [v1, v2, ...]
+  const rangeMatch = /^([^,]+?)(?:,\s*([^,]+?))?\s*\.\.\.\s*([^,]+)$/.exec(inner);
+  const evalNum = raw => {
+    const num = parseGraphNumber(raw.trim(), new Map()).evaluate(Object.create(null));
+    if (!Number.isFinite(num) || Math.abs(num) > 1e6) throw graphError("绘图数字超出范围。");
+    return num;
+  };
+  if (rangeMatch) {
+    const start = evalNum(rangeMatch[1]);
+    const end = evalNum(rangeMatch[3]);
+    const step = rangeMatch[2] !== undefined ? evalNum(rangeMatch[2]) - start : (end >= start ? 1 : -1);
+    if (!Number.isFinite(step) || Math.abs(step) < 1e-9) throw graphError("列表步长不能为零。");
+    if ((end - start) / step < 0) throw graphError("列表范围与步长方向不一致。");
+    const count = Math.min(25, Math.floor(Math.abs((end - start) / step) + 1e-9) + 1);
+    const values = [];
+    for (let i = 0; i < count; i++) values.push(Number((start + i * step).toFixed(8)));
+    return { name, values };
+  }
+  const items = graphSplit(inner, ",").filter((_, idx) => idx % 2 === 0);
+  if (!items.length || items.length > 25) return null;
+  const values = items.map(evalNum);
+  return { name, values };
 }
 
 function compileGraphRows(rows) {
@@ -364,6 +413,7 @@ function compileGraphRows(rows) {
   const results = rows.map(row => ({source:normalizeGraphExpression(row.text),enabled:row.visible}));
   const parameters = new Set();
   const bindings = new Map();
+  const lists = new Map();
 
   for (const item of results) {
     if (item.source.length > graphTextLimit) { item.error = "每条绘图表达式最多 600 个字符。"; continue; }
@@ -381,7 +431,10 @@ function compileGraphRows(rows) {
       try {
         const {source} = graphRestrictions(item.definition.source);
         item.definition.body = parseGraphNumber(source,definitions);
-      } catch (error) { item.error = error.message; }
+      } catch (error) {
+        item.error = error.message;
+        if (error.column) item.errorDetail = {column:error.column, token:error.token || "", source:error.source || item.source};
+      }
     }
   }
 
@@ -407,11 +460,18 @@ function compileGraphRows(rows) {
   for (const item of results) {
     if (!item.source || item.error) continue;
     try {
+      const listAssign = parseGraphListAssignment(item.source);
+      if (listAssign) {
+        if (bindings.has(listAssign.name) || lists.has(listAssign.name)) throw graphError("同一参数只能赋值一次。");
+        lists.set(listAssign.name, listAssign.values);
+        item.plot = {kind:"binding", listName:listAssign.name, listCount:listAssign.values.length};
+        continue;
+      }
       const assignment = graphAssignmentPattern.exec(item.source);
       if (assignment && !["e","x","y","r","t","theta","pi"].includes(assignment[1])) {
         const value = Number(assignment[2]);
         if (!Number.isFinite(value)) throw graphError("绘图数字超出范围。");
-        if (bindings.has(assignment[1])) throw graphError("同一参数只能赋值一次。");
+        if (bindings.has(assignment[1]) || lists.has(assignment[1])) throw graphError("同一参数只能赋值一次。");
         bindings.set(assignment[1],value);
         item.plot = {kind:"binding"};
         continue;
@@ -447,7 +507,10 @@ function compileGraphRows(rows) {
         const x = parse(tuple[0]), y = parse(tuple[2]);
         if ([x,y].some(number=>number.variables.has("x") || number.variables.has("y"))) throw graphError("坐标对请使用数值、参数或 t。");
         const parametric = x.variables.has("t") || y.variables.has("t");
-        item.plot = {kind:parametric?"parametric":"point",x:x.evaluate,y:y.evaluate,restrict,parameters:variables([x,y],["x","y",...(parametric?["t"]:[])])};
+        const xTrim = tuple[0].trim(), yTrim = tuple[2].trim();
+        const xParam = !parametric && graphVariableName.test(xTrim) && !Object.hasOwn(graphConstants, xTrim) ? xTrim : null;
+        const yParam = !parametric && graphVariableName.test(yTrim) && !Object.hasOwn(graphConstants, yTrim) ? yTrim : null;
+        item.plot = {kind:parametric?"parametric":"point",x:x.evaluate,y:y.evaluate,xParam,yParam,restrict,parameters:variables([x,y],["x","y",...(parametric?["t"]:[])])};
       } else {
         const parts = graphSplit(source,"<=|>=|=|<|>");
         if (parts.length === 1) {
@@ -488,10 +551,13 @@ function compileGraphRows(rows) {
         }
       }
       for (const name of item.plot.parameters) parameters.add(name);
-    } catch (error) { item.error = error.message; }
+    } catch (error) {
+      item.error = error.message;
+      if (error.column) item.errorDetail = {column:error.column, token:error.token || "", source:error.source || item.source};
+    }
   }
 
-  return {results,parameters:[...parameters].filter(name=>!bindings.has(name)).sort(),bindings};
+  return {results,parameters:[...parameters].filter(name=>!bindings.has(name) && !lists.has(name)).sort(),bindings,lists};
 }
 
 function parseGraphDataset(source,parse) {

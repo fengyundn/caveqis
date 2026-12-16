@@ -42,9 +42,18 @@
       preview.style.top = (above ? bounds.top - preview.offsetHeight - 7 : bounds.bottom + 7) + "px";
     }
 
+    function clearHeldTimers(item) {
+      if (!item) return;
+      if (item.repeatDelay) view.clearTimeout(item.repeatDelay);
+      if (item.repeatInterval) view.clearInterval(item.repeatInterval);
+      if (item.clearAllTimer) view.clearTimeout(item.clearAllTimer);
+    }
+
     function release(event) {
       if (!held || event?.pointerId !== undefined && event.pointerId !== held.pointerId) return;
-      const {button} = held;
+      const current = held;
+      const {button} = current;
+      clearHeldTimers(current);
       button.classList.remove("math-key-held");
       held = null;
       preview.hidden = true;
@@ -52,6 +61,7 @@
       // Record the just-released key so the browser's follow-up trusted click
       // (which can have detail === 0 after pointerdown.preventDefault on mobile) is suppressed once.
       suppressedClick = {button, time: Date.now()};
+      if (current.repeated || current.clearedAll) return;
       const bounds = button.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
           event.clientY < bounds.top || event.clientY > bounds.bottom ||
@@ -66,11 +76,33 @@
       release();
       suppressedClick = null;
       event.preventDefault();
-      held = {button,pointerId:event.pointerId};
+      held = {button,pointerId:event.pointerId,repeated:false,clearedAll:false,repeatDelay:null,repeatInterval:null,clearAllTimer:null};
       button.classList.add("math-key-held");
       preview.textContent = button.dataset.operator || button.textContent.trim();
       preview.hidden = false;
       placePreview();
+
+      if (button.dataset.edit === "backspace" || button.dataset.graphEdit === "backspace") {
+        const activeHeld = held;
+        activeHeld.repeatDelay = view.setTimeout(() => {
+          if (held !== activeHeld || !button.isConnected) return;
+          activeHeld.repeated = true;
+          button.dispatchEvent(new view.MouseEvent("click",{bubbles:true,cancelable:true,detail:1}));
+          activeHeld.repeatInterval = view.setInterval(() => {
+            if (held !== activeHeld || !button.isConnected) { clearHeldTimers(activeHeld); return; }
+            button.dispatchEvent(new view.MouseEvent("click",{bubbles:true,cancelable:true,detail:1}));
+          }, 65);
+        }, 350);
+        activeHeld.clearAllTimer = view.setTimeout(() => {
+          if (held !== activeHeld || !button.isConnected) return;
+          if (activeHeld.repeatInterval) view.clearInterval(activeHeld.repeatInterval);
+          activeHeld.repeatInterval = null;
+          activeHeld.clearedAll = true;
+          preview.textContent = document.documentElement.lang.startsWith("zh") ? "已清空" : "Cleared";
+          placePreview();
+          button.dispatchEvent(new view.CustomEvent("caveqis-clear-input",{bubbles:true,detail:{button}}));
+        }, 1000);
+      }
     });
     for (const event of ["pointerup","pointercancel","lostpointercapture"]) view.addEventListener(event,release,true);
     document.addEventListener("keydown", event => {
@@ -96,8 +128,20 @@
   }
   function isMobileKeypadMode(doc) {
     if (!doc) return false;
-    return doc.documentElement.classList.contains("mobile-app")
-      || Boolean(doc.defaultView?.matchMedia?.("(pointer: coarse)")?.matches);
+    const win = doc.defaultView;
+    const rootEl = doc.documentElement;
+    if (rootEl.classList.contains("desktop-app")
+      || rootEl.classList.contains("win-app")
+      || rootEl.classList.contains("mac-app")
+      || rootEl.classList.contains("linux-app")
+      || Boolean(win?.CaveqisDesktop)
+      || /\bElectron\//.test(win?.navigator?.userAgent || "")) {
+      return false;
+    }
+    if (rootEl.classList.contains("mobile-app")) return true;
+    const coarse = Boolean(win?.matchMedia?.("(pointer: coarse)")?.matches);
+    const fine = Boolean(win?.matchMedia?.("(any-pointer: fine)")?.matches);
+    return coarse && !fine;
   }
   function syncSystemKeyboardButtons(doc, targetId, enabled) {
     if (!doc) return;

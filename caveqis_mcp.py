@@ -4,15 +4,35 @@ import calendar
 from datetime import date, timedelta
 import json
 import math
+import os
+from pathlib import Path
 import secrets
 import sys
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
 
-from calculation import MAX_REQUEST_BYTES, MAX_RESULT_BYTES, compute_bounded, localize_outcome, valid_calculation, warmup_engine
+# Lazy-loaded calculation engine (SymPy is ONLY imported when a symbolic tool is actually called).
+MAX_REQUEST_BYTES = 24 * 1024
+MAX_RESULT_BYTES = 128 * 1024
+_CALC_MODULE = None
+_CALC_LOCK = Lock()
 
-VERSION = "2.0.0"
+
+def _calc_mod():
+    global _CALC_MODULE
+    if _CALC_MODULE is None:
+        with _CALC_LOCK:
+            if _CALC_MODULE is None:
+                import calculation as calc_module
+                _CALC_MODULE = calc_module
+    return _CALC_MODULE
+
+
+VERSION = "2.7.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = MAX_REQUEST_BYTES + 4096
 
@@ -178,12 +198,31 @@ BATCH_INPUT = {
     "lang": LANG,
 }
 
+GRAPH_ROW_STYLE = {
+    "type": "object",
+    "properties": {
+        "color": {"type": "string", "maxLength": 16},
+        "lineStyle": {"enum": ["solid", "dashed", "dotted"]},
+        "lineWidth": {"type": "number", "minimum": 1, "maximum": 6},
+        "opacity": {"type": "number", "minimum": 0.15, "maximum": 1},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+
 GRAPH_INPUT = {
     "expressions": {
         "type": "array",
         "items": {"type": "string", "maxLength": 300},
         "minItems": 1,
         "maxItems": 16,
+    },
+    "styles": {
+        "type": "array",
+        "items": GRAPH_ROW_STYLE,
+        "minItems": 0,
+        "maxItems": 16,
+        "description": "Optional per-expression curve style (color, lineStyle, lineWidth, opacity).",
     },
     "title": {"type": "string", "maxLength": 60},
     "sliders": {
@@ -220,6 +259,190 @@ GRAPH_INPUT = {
         "required": [],
         "additionalProperties": False,
     },
+    "mode": {"enum": ["2d", "3d"], "description": "Graph dimension mode ('2d' or '3d', default: '2d')."},
+    "view3d": {
+        "type": "object",
+        "properties": {
+            "yaw": {"type": "number", "minimum": -100, "maximum": 100},
+            "pitch": {"type": "number", "minimum": -1.45, "maximum": 1.45},
+            "range": {"type": "number", "minimum": 0.5, "maximum": 10000},
+            "zoom": {"type": "number", "minimum": 0.35, "maximum": 4},
+            "wireframe": BOOL,
+            "extrude2d": BOOL,
+        },
+        "required": [],
+        "additionalProperties": False,
+    },
+}
+
+POINT_COORDS = {
+    "type": "array",
+    "items": FINITE_NUMBER,
+    "minItems": 2,
+    "maxItems": 3,
+}
+
+GEOMETRY_OPS = (
+    "distance", "line", "plane", "triangle", "circle", "sphere", "intersection", "transform",
+)
+GEOMETRY_INPUT = {
+    "operation": {"enum": list(GEOMETRY_OPS), "description": "Analytic geometry operation (2D or 3D)."},
+    "pointA": POINT_COORDS,
+    "pointB": POINT_COORDS,
+    "pointC": POINT_COORDS,
+    "pointD": POINT_COORDS,
+    "center": POINT_COORDS,
+    "centerB": POINT_COORDS,
+    "radius": {"type": "number", "minimum": 0, "maximum": 1e12},
+    "radiusB": {"type": "number", "minimum": 0, "maximum": 1e12},
+    "points": {
+        "type": "array",
+        "items": POINT_COORDS,
+        "minItems": 1,
+        "maxItems": 64,
+    },
+    "transform": {"enum": ["reflect", "rotate", "translate", "dilate"]},
+    "angleDeg": {"type": "number", "minimum": -36000, "maximum": 36000},
+    "factor": {"type": "number", "minimum": -1e6, "maximum": 1e6},
+    "vector": POINT_COORDS,
+    "decimalPlaces": DECIMALS,
+}
+
+PREPARE_GEOMETRY_OBJ = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string", "maxLength": 40},
+        "type": {"enum": [
+            "point", "point_on", "expr_point", "midpoint", "segment", "line", "ray", "vector",
+            "circle", "arc", "compass", "polygon", "perpendicular", "parallel", "tangent",
+            "perp_bisector", "angle_bisector", "intersect", "distance", "angle",
+            "reflect", "rotate", "translate", "dilate",
+        ]},
+        "label": {"type": "string", "maxLength": 40},
+        "color": {"type": "string", "maxLength": 24},
+        "visible": BOOL,
+        "dashed": BOOL,
+        "showLabel": BOOL,
+        "x": FINITE_NUMBER,
+        "y": FINITE_NUMBER,
+        "t": FINITE_NUMBER,
+        "a": {"type": "string", "maxLength": 40},
+        "b": {"type": "string", "maxLength": 40},
+        "c": {"type": "string", "maxLength": 40},
+        "p": {"type": "string", "maxLength": 40},
+        "v": {"type": "string", "maxLength": 40},
+        "r1": {"type": "string", "maxLength": 40},
+        "r2": {"type": "string", "maxLength": 40},
+        "ref": {"type": "string", "maxLength": 40},
+        "host": {"type": "string", "maxLength": 40},
+        "circle": {"type": "string", "maxLength": 40},
+        "target": {"type": "string", "maxLength": 40},
+        "axis": {"type": "string", "maxLength": 40},
+        "center": {"type": "string", "maxLength": 40},
+        "vec": {"type": "string", "maxLength": 40},
+        "xExpr": {"type": "string", "maxLength": 120},
+        "yExpr": {"type": "string", "maxLength": 120},
+        "branch": {"type": "integer", "minimum": 0, "maximum": 1},
+        "angleDeg": {"type": "number", "minimum": -36000, "maximum": 36000},
+        "factor": {"type": "number", "minimum": -1e6, "maximum": 1e6},
+        "points": {"type": "array", "items": {"type": "string", "maxLength": 40}, "minItems": 3, "maxItems": 32},
+    },
+    "required": ["id", "type"],
+    "additionalProperties": False,
+}
+
+PREPARE_GEOMETRY_SLIDER = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "maxLength": 16},
+        "value": FINITE_NUMBER,
+        "min": FINITE_NUMBER,
+        "max": FINITE_NUMBER,
+        "step": {"type": "number", "minimum": 0.0001, "maximum": 1000},
+    },
+    "required": ["name", "value"],
+    "additionalProperties": False,
+}
+
+PREPARE_GEOMETRY_INPUT = {
+    "objects": {
+        "type": "array",
+        "items": PREPARE_GEOMETRY_OBJ,
+        "minItems": 1,
+        "maxItems": 100,
+    },
+    "sliders": {
+        "type": "array",
+        "items": PREPARE_GEOMETRY_SLIDER,
+        "minItems": 0,
+        "maxItems": 12,
+        "description": "Optional embedded parameter sliders driving algebraic points in Geometry.",
+    },
+    "view": {
+        "type": "object",
+        "properties": {
+            "cx": FINITE_NUMBER,
+            "cy": FINITE_NUMBER,
+            "scale": {"type": "number", "minimum": 12, "maximum": 300},
+        },
+        "required": [],
+        "additionalProperties": False,
+    },
+}
+
+TABLE_INPUT = {
+    "expressions": {
+        "type": "array",
+        "items": {"type": "string", "maxLength": 400},
+        "minItems": 1,
+        "maxItems": 8,
+    },
+    "variable": {"type": "string", "maxLength": 24},
+    "secondVariable": {"type": "string", "maxLength": 24},
+    "xValues": {
+        "type": "array",
+        "items": {"type": "string", "maxLength": 64},
+        "minItems": 1,
+        "maxItems": 100,
+    },
+    "yValues": {
+        "type": "array",
+        "items": {"type": "string", "maxLength": 64},
+        "minItems": 1,
+        "maxItems": 100,
+    },
+    "start": FINITE_NUMBER,
+    "step": {"type": "number", "minimum": 1e-12, "maximum": 1e12},
+    "count": {"type": "integer", "minimum": 1, "maximum": 100},
+    "substitutions": {"type": "string", "maxLength": 400},
+    "angle": ANGLE,
+    "decimalPlaces": DECIMALS,
+}
+
+STATS_NT_OPS = (
+    "descriptive", "regression", "distribution", "combinatorics",
+    "prime_factors", "gcd_lcm", "modular", "base_convert",
+)
+STATS_NT_INPUT = {
+    "operation": {"enum": list(STATS_NT_OPS)},
+    "values": {"type": "array", "items": FINITE_NUMBER, "minItems": 1, "maxItems": 500},
+    "xValues": {"type": "array", "items": FINITE_NUMBER, "minItems": 2, "maxItems": 500},
+    "yValues": {"type": "array", "items": FINITE_NUMBER, "minItems": 2, "maxItems": 500},
+    "distribution": {"enum": ["normal", "binomial", "poisson"]},
+    "x": FINITE_NUMBER,
+    "mean": FINITE_NUMBER,
+    "sigma": {"type": "number", "minimum": 1e-12, "maximum": 1e12},
+    "n": {"type": "integer", "minimum": -1000000000000, "maximum": 1000000000000},
+    "k": {"type": "integer", "minimum": 0, "maximum": 100000},
+    "p": {"type": "number", "minimum": 0, "maximum": 1},
+    "rate": {"type": "number", "minimum": 0, "maximum": 1e6},
+    "a": {"type": "integer", "minimum": -1000000000000, "maximum": 1000000000000},
+    "b": {"type": "integer", "minimum": -1000000, "maximum": 1000000000000},
+    "modulus": {"type": "integer", "minimum": 2, "maximum": 1000000000000},
+    "value": {"type": "string", "maxLength": 128},
+    "fromBase": {"type": "integer", "minimum": 2, "maximum": 36},
+    "toBase": {"type": "integer", "minimum": 2, "maximum": 36},
+    "decimalPlaces": DECIMALS,
 }
 
 _DATA_PREFIXES = (
@@ -330,6 +553,86 @@ def tool(name, description, properties, required=()):
     }
 
 
+APP_CONTROL_INPUT = {
+    "action": {
+        "enum": ["calculate", "plot_graph", "draw_geometry", "navigate", "get_state"],
+        "description": "Live UI action to run inside the open CAVEQIS window.",
+    },
+    "page": {
+        "enum": ["calculate", "equations", "date", "converter", "graph", "geometry", "settings"],
+        "description": "Target page for action='navigate'.",
+    },
+    "category": {"enum": list(CATEGORIES)},
+    "operation": {"type": "string", "maxLength": 64},
+    "expression": {"type": "string", "maxLength": 4096},
+    "variables": {"type": "string", "maxLength": 200},
+    "lower": {"type": "string", "maxLength": 120},
+    "upper": {"type": "string", "maxLength": 120},
+    "bounds": {"type": "string", "maxLength": 400},
+    "point": {"type": "string", "maxLength": 120},
+    "direction": {"enum": ["+-", "-", "+"]},
+    "order": {"type": "string", "maxLength": 24},
+    "matrixA": {"type": "string", "maxLength": 4096},
+    "matrixB": {"type": "string", "maxLength": 4096},
+    "scalar": {"type": "string", "maxLength": 120},
+    "power": {"type": "string", "maxLength": 24},
+    "angle": ANGLE,
+    "assumption": ASSUMPTION,
+    "decimalPlaces": DECIMALS,
+    "lang": LANG,
+    "run": {"type": "boolean", "description": "When action='calculate', execute calculation immediately (default: true)."},
+    "mode": {"enum": ["2d", "3d"], "description": "Graph dimension mode for action='plot_graph'."},
+    "expressions": {
+        "type": "array",
+        "items": {"type": "string", "maxLength": 300},
+        "minItems": 1,
+        "maxItems": 16,
+    },
+    "styles": GRAPH_INPUT["styles"],
+    "sliders": {
+        "type": "object",
+        "additionalProperties": {"type": "number", "minimum": -1e6, "maximum": 1e6},
+        "maxProperties": 24,
+    },
+    "geoSliders": PREPARE_GEOMETRY_INPUT["sliders"],
+    "view": {
+        "type": "object",
+        "additionalProperties": FINITE_NUMBER,
+        "maxProperties": 8,
+    },
+    "view3d": GRAPH_INPUT["view3d"],
+    "title": {"type": "string", "maxLength": 60},
+    "objects": PREPARE_GEOMETRY_INPUT["objects"],
+    "replace": {"type": "boolean", "description": "Replace existing graph/geometry contents (default: true)."},
+}
+
+SEARCH_TOOLS_INPUT = {
+    "query": {"type": "string", "maxLength": 120, "description": "Keyword to match tool names/descriptions (e.g. 'integral', '3d', 'geometry', 'matrix', 'unit', 'stats')."},
+    "domain": {
+        "enum": ["all", "app", "math", "calculus", "linear_algebra", "graph", "geometry", "utility", "statistics"],
+        "description": "Optional domain filter (default: 'all').",
+    },
+}
+
+DESCRIBE_TOOL_INPUT = {
+    "name": {"type": "string", "maxLength": 64, "description": "Single tool name to inspect."},
+    "names": {
+        "type": "array",
+        "items": {"type": "string", "maxLength": 64},
+        "minItems": 1,
+        "maxItems": 6,
+        "description": "Up to 6 tool names to inspect at once.",
+    },
+}
+
+
+def _build_call_tool_input(tool_names):
+    return {
+        "name": {"enum": list(tool_names), "description": "Name of the CAVEQIS capability tool to invoke."},
+        "arguments": {"type": "object", "additionalProperties": True, "maxProperties": 32, "description": "Arguments object matching describe_tool(name) schema."},
+    }
+
+
 TOOLS = [
     tool("calculate", "Evaluate exact or numerical expressions, matrices, derivatives, integrals, limits and series using CAVEQIS request fields.", MATH_INPUT),
     tool("evaluate_expression", "Evaluate, simplify, expand, factor, cancel rational expressions, or simplify trigonometry with optional rad/deg angle mode.", EVALUATE_INPUT, ["expression"]),
@@ -341,9 +644,44 @@ TOOLS = [
     tool("batch_calculate", "Run up to 12 independent CAVEQIS calculations in one call within a shared 12-second time budget.", BATCH_INPUT, ["items"]),
     tool("convert_units", "Convert values offline across 12 physical unit categories (volume, length, mass, temperature, energy, area, speed, time, power, data, pressure, angle).", UNIT_INPUT, ["category", "value", "fromUnit", "toUnit"]),
     tool("date_calculate", "Calculate the exact calendar difference between two ISO dates (1601-01-01 to 9999-12-31) or add/subtract years, months, and days from a date.", DATE_INPUT, ["mode"]),
-    tool("prepare_graph", "Create a version 2 graph document that can be imported into CAVEQIS, with expressions and optional title, parameter sliders, viewport, ranges, and display options.", GRAPH_INPUT, ["expressions"]),
+    tool("prepare_graph", "Create a version 2 graph document (2D or 3D) that can be imported into CAVEQIS, with expressions and optional title, mode, sliders, viewport, 3D view, ranges, and display options.", GRAPH_INPUT, ["expressions"]),
+    tool("geometry_calculate", "Compute 2D and 3D analytic geometry: distances, midpoints, line/plane equations, triangle properties (angles, area, centroid, circumcenter, incenter), circles, spheres, intersections, and geometric transformations.", GEOMETRY_INPUT, ["operation"]),
+    tool("prepare_geometry", "Create a validated caveqis-geometry JSON document with dynamic points, lines, circles, polygons, constructions, measurements, and transforms ready to import into the Geometry workspace.", PREPARE_GEOMETRY_INPUT, ["objects"]),
+    tool("evaluate_table", "Evaluate 1 to 8 symbolic functions f(x) or surfaces f(x, y) over custom input values or a numeric range, returning exact and decimal table rows.", TABLE_INPUT, ["expressions"]),
+    tool("statistics_number_theory", "Compute descriptive statistics, linear regression, normal/binomial/Poisson distributions, combinatorics (nPr/nCr/factorial), prime factorization, GCD/LCM, modular arithmetic, and base conversions.", STATS_NT_INPUT, ["operation"]),
+    tool("app_control", "Control a running CAVEQIS app window live over the authenticated local bridge: enter & run calculations, plot 2D/3D graphs, draw Geometry shapes, switch tabs, or read state (auto-falls back offline if app is closed).", APP_CONTROL_INPUT, ["action"]),
     tool("list_capabilities", "Inspect all supported CAVEQIS MCP tools, math operations, unit symbols, and syntax examples.", CAPABILITIES_INPUT),
 ]
+
+TOOL_DOMAINS = {
+    "app_control": "app",
+    "calculate": "math",
+    "evaluate_expression": "math",
+    "solve": "math",
+    "batch_calculate": "math",
+    "calculus": "calculus",
+    "matrix": "linear_algebra",
+    "determinant": "linear_algebra",
+    "solve_matrix_equation": "linear_algebra",
+    "prepare_graph": "graph",
+    "evaluate_table": "graph",
+    "geometry_calculate": "geometry",
+    "prepare_geometry": "geometry",
+    "convert_units": "utility",
+    "date_calculate": "utility",
+    "list_capabilities": "utility",
+    "statistics_number_theory": "statistics",
+}
+
+TOOL_BY_NAME = {item["name"]: item for item in TOOLS}
+
+ENTRY_TOOLS = [
+    tool("search_tools", "On-demand discovery: search CAVEQIS tools by keyword or domain without loading all schemas upfront.", SEARCH_TOOLS_INPUT),
+    tool("describe_tool", "On-demand schema loader: fetch full inputSchema and usage details for 1 to 6 CAVEQIS tools by name.", DESCRIBE_TOOL_INPUT),
+    tool("call_tool", "Invoke any CAVEQIS capability tool on demand by name and arguments (discover names with search_tools).", _build_call_tool_input(TOOL_BY_NAME.keys()), ["name", "arguments"]),
+    TOOL_BY_NAME["app_control"],
+]
+ENTRY_TOOL_BY_NAME = {item["name"]: item for item in ENTRY_TOOLS}
 
 
 def tool_result(outcome, is_error=False):
@@ -382,8 +720,9 @@ def _describe_invalid(name, value, schema):
     if kind == "array":
         if not isinstance(value, list):
             return f"Field '{name}' must be an array."
-        if not (schema["minItems"] <= len(value) <= schema["maxItems"]):
-            return f"Field '{name}' must contain between {schema['minItems']} and {schema['maxItems']} items."
+        min_items = schema.get("minItems", 0)
+        if not (min_items <= len(value) <= schema["maxItems"]):
+            return f"Field '{name}' must contain between {min_items} and {schema['maxItems']} items."
         for idx, entry in enumerate(value):
             err = _describe_invalid(f"{name}[{idx}]", entry, schema["items"])
             if err:
@@ -422,6 +761,11 @@ def _describe_invalid(name, value, schema):
                 err = _describe_invalid(f"{name}.{k}", v, additional)
                 if err:
                     return err
+            return None
+        if additional is True:
+            for k in value.keys():
+                if not isinstance(k, str) or len(k) > 64:
+                    return f"Keys in '{name}' must be strings of at most 64 characters."
             return None
         return f"Invalid object schema for '{name}'."
     return f"Invalid value for '{name}'."
@@ -586,6 +930,600 @@ def _run_date_calculate(arguments):
     })
 
 
+def _round_num(value, places=6):
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if abs(value) < 1e-12:
+        return 0.0
+    return round(float(value), min(12, max(0, int(places))))
+
+
+def _point_vec(pt, dim=None):
+    vec = [float(x) for x in pt]
+    if dim == 3 and len(vec) == 2:
+        vec.append(0.0)
+    return vec
+
+
+def _run_geometry_calculate(arguments):
+    op = arguments["operation"]
+    places = arguments.get("decimalPlaces", 6)
+    r = lambda v: _round_num(v, places)
+
+    if op == "distance":
+        if "pointA" not in arguments or "pointB" not in arguments:
+            raise ValueError("geometry_calculate(operation='distance') requires pointA and pointB.")
+        dim = max(len(arguments["pointA"]), len(arguments["pointB"]))
+        a, b = _point_vec(arguments["pointA"], dim), _point_vec(arguments["pointB"], dim)
+        diff = [b[i] - a[i] for i in range(dim)]
+        dist = math.sqrt(sum(d * d for d in diff))
+        mid = [(a[i] + b[i]) / 2.0 for i in range(dim)]
+        return tool_result({
+            "ok": True, "operation": op, "dimension": dim,
+            "distance": r(dist), "midpoint": [r(x) for x in mid],
+            "vector": [r(x) for x in diff],
+        })
+
+    if op == "line":
+        if "pointA" not in arguments or "pointB" not in arguments:
+            raise ValueError("geometry_calculate(operation='line') requires pointA and pointB.")
+        dim = max(len(arguments["pointA"]), len(arguments["pointB"]))
+        a, b = _point_vec(arguments["pointA"], dim), _point_vec(arguments["pointB"], dim)
+        diff = [b[i] - a[i] for i in range(dim)]
+        length = math.sqrt(sum(d * d for d in diff))
+        if length < 1e-12:
+            return tool_result({"ok": False, "error": "pointA and pointB must be distinct."}, True)
+        mid = [(a[i] + b[i]) / 2.0 for i in range(dim)]
+        if dim == 2:
+            # ax + by + c = 0
+            ca, cb = -(b[1] - a[1]), (b[0] - a[0])
+            cc = -(ca * a[0] + cb * a[1])
+            slope = None if abs(diff[0]) < 1e-12 else r(diff[1] / diff[0])
+            y_int = None if slope is None else r(a[1] - (diff[1] / diff[0]) * a[0])
+            return tool_result({
+                "ok": True, "operation": op, "dimension": 2,
+                "length": r(length), "midpoint": [r(x) for x in mid],
+                "slope": slope, "yIntercept": y_int,
+                "standardForm": {"a": r(ca), "b": r(cb), "c": r(cc)},
+                "equation": f"{r(ca)}*x + {r(cb)}*y + {r(cc)} = 0",
+            })
+        return tool_result({
+            "ok": True, "operation": op, "dimension": 3,
+            "length": r(length), "midpoint": [r(x) for x in mid],
+            "direction": [r(x) for x in diff],
+            "parametric": [f"{r(a[i])} + {r(diff[i])}*t" for i in range(3)],
+        })
+
+    if op == "plane":
+        for req in ("pointA", "pointB", "pointC"):
+            if req not in arguments:
+                raise ValueError("geometry_calculate(operation='plane') requires pointA, pointB, and pointC.")
+        a, b, c = (_point_vec(arguments[k], 3) for k in ("pointA", "pointB", "pointC"))
+        u = [b[i] - a[i] for i in range(3)]
+        v = [c[i] - a[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        norm = math.sqrt(sum(x * x for x in n))
+        if norm < 1e-12:
+            return tool_result({"ok": False, "error": "Points are collinear and do not define a unique plane."}, True)
+        d = sum(n[i] * a[i] for i in range(3))
+        return tool_result({
+            "ok": True, "operation": op, "normal": [r(x) for x in n],
+            "unitNormal": [r(x / norm) for x in n],
+            "d": r(d), "distanceFromOrigin": r(abs(d) / norm),
+            "equation": f"{r(n[0])}*x + {r(n[1])}*y + {r(n[2])}*z = {r(d)}",
+        })
+
+    if op == "triangle":
+        for req in ("pointA", "pointB", "pointC"):
+            if req not in arguments:
+                raise ValueError("geometry_calculate(operation='triangle') requires pointA, pointB, and pointC.")
+        dim = max(len(arguments["pointA"]), len(arguments["pointB"]), len(arguments["pointC"]))
+        a, b, c = (_point_vec(arguments[k], dim) for k in ("pointA", "pointB", "pointC"))
+        dist = lambda p, q: math.sqrt(sum((p[i] - q[i]) ** 2 for i in range(dim)))
+        la, lb, lc = dist(b, c), dist(a, c), dist(a, b)
+        if min(la, lb, lc) < 1e-12:
+            return tool_result({"ok": False, "error": "Triangle vertices must be distinct."}, True)
+        s_semi = (la + lb + lc) / 2.0
+        area_sq = max(0.0, s_semi * (s_semi - la) * (s_semi - lb) * (s_semi - lc))
+        area = math.sqrt(area_sq)
+        if area < 1e-12:
+            return tool_result({"ok": False, "error": "Triangle vertices are collinear."}, True)
+        clamp = lambda v: max(-1.0, min(1.0, v))
+        ang_a = math.degrees(math.acos(clamp((lb * lb + lc * lc - la * la) / (2 * lb * lc))))
+        ang_b = math.degrees(math.acos(clamp((la * la + lc * lc - lb * lb) / (2 * la * lc))))
+        ang_c = 180.0 - ang_a - ang_b
+        centroid = [(a[i] + b[i] + c[i]) / 3.0 for i in range(dim)]
+        perim = la + lb + lc
+        incenter = [(la * a[i] + lb * b[i] + lc * c[i]) / perim for i in range(dim)]
+        inradius = area / s_semi
+        circumradius = (la * lb * lc) / (4.0 * area)
+        out = {
+            "ok": True, "operation": op, "dimension": dim,
+            "sides": {"a": r(la), "b": r(lb), "c": r(lc)},
+            "anglesDeg": {"A": r(ang_a), "B": r(ang_b), "C": r(ang_c)},
+            "perimeter": r(perim), "area": r(area),
+            "centroid": [r(x) for x in centroid],
+            "incenter": [r(x) for x in incenter], "inradius": r(inradius),
+            "circumradius": r(circumradius),
+        }
+        if dim == 2:
+            det = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+            if abs(det) > 1e-12:
+                a2, b2, c2 = a[0] ** 2 + a[1] ** 2, b[0] ** 2 + b[1] ** 2, c[0] ** 2 + c[1] ** 2
+                ux = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / det
+                uy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / det
+                out["circumcenter"] = [r(ux), r(uy)]
+        return tool_result(out)
+
+    if op == "circle":
+        if "center" in arguments and "radius" in arguments:
+            cx, cy = _point_vec(arguments["center"])[:2]
+            rad = float(arguments["radius"])
+        elif all(k in arguments for k in ("pointA", "pointB", "pointC")):
+            a, b, c = (_point_vec(arguments[k])[:2] for k in ("pointA", "pointB", "pointC"))
+            det = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+            if abs(det) < 1e-12:
+                return tool_result({"ok": False, "error": "Points are collinear; no unique circle exists."}, True)
+            a2, b2, c2 = a[0] ** 2 + a[1] ** 2, b[0] ** 2 + b[1] ** 2, c[0] ** 2 + c[1] ** 2
+            cx = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / det
+            cy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / det
+            rad = math.hypot(a[0] - cx, a[1] - cy)
+        else:
+            raise ValueError("geometry_calculate(operation='circle') requires (center and radius) or (pointA, pointB, pointC).")
+        return tool_result({
+            "ok": True, "operation": op,
+            "center": [r(cx), r(cy)], "radius": r(rad),
+            "diameter": r(2 * rad), "circumference": r(2 * math.pi * rad),
+            "area": r(math.pi * rad * rad),
+            "equation": f"(x - {r(cx)})^2 + (y - {r(cy)})^2 = {r(rad * rad)}",
+        })
+
+    if op == "sphere":
+        if "center" not in arguments or "radius" not in arguments:
+            raise ValueError("geometry_calculate(operation='sphere') requires center and radius.")
+        cx, cy, cz = _point_vec(arguments["center"], 3)
+        rad = float(arguments["radius"])
+        return tool_result({
+            "ok": True, "operation": op,
+            "center": [r(cx), r(cy), r(cz)], "radius": r(rad),
+            "surfaceArea": r(4 * math.pi * rad * rad),
+            "volume": r((4.0 / 3.0) * math.pi * rad ** 3),
+            "equation": f"(x - {r(cx)})^2 + (y - {r(cy)})^2 + (z - {r(cz)})^2 = {r(rad * rad)}",
+        })
+
+    if op == "intersection":
+        # Support line-line (pointA-pointB vs pointC-pointD), line-circle (pointA-pointB vs center/radius), or circle-circle (center/radius vs centerB/radiusB)
+        if all(k in arguments for k in ("center", "radius", "centerB", "radiusB")):
+            c1, c2 = _point_vec(arguments["center"])[:2], _point_vec(arguments["centerB"])[:2]
+            r1, r2 = float(arguments["radius"]), float(arguments["radiusB"])
+            dx, dy = c2[0] - c1[0], c2[1] - c1[1]
+            d = math.hypot(dx, dy)
+            if d < 1e-12 or d > r1 + r2 + 1e-9 or d < abs(r1 - r2) - 1e-9:
+                return tool_result({"ok": True, "operation": op, "kind": "circle-circle", "intersections": []})
+            a = (r1 * r1 - r2 * r2 + d * d) / (2 * d)
+            h = math.sqrt(max(0.0, r1 * r1 - a * a))
+            xm, ym = c1[0] + a * dx / d, c1[1] + a * dy / d
+            pts = [[r(xm), r(ym)]] if h < 1e-9 else [[r(xm - h * dy / d), r(ym + h * dx / d)], [r(xm + h * dy / d), r(ym - h * dx / d)]]
+            return tool_result({"ok": True, "operation": op, "kind": "circle-circle", "intersections": pts})
+        if all(k in arguments for k in ("pointA", "pointB", "center", "radius")):
+            p1, p2 = _point_vec(arguments["pointA"])[:2], _point_vec(arguments["pointB"])[:2]
+            cx, cy = _point_vec(arguments["center"])[:2]
+            rad = float(arguments["radius"])
+            dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+            length = math.hypot(dx, dy)
+            if length < 1e-12:
+                return tool_result({"ok": False, "error": "Line points must be distinct."}, True)
+            a, b = -dy / length, dx / length
+            c = -(a * p1[0] + b * p1[1])
+            dist = a * cx + b * cy + c
+            d2 = rad * rad - dist * dist
+            if d2 < -1e-9:
+                return tool_result({"ok": True, "operation": op, "kind": "line-circle", "intersections": []})
+            fx, fy = cx - a * dist, cy - b * dist
+            h = math.sqrt(max(0.0, d2))
+            pts = [[r(fx), r(fy)]] if h < 1e-9 else [[r(fx - b * h), r(fy + a * h)], [r(fx + b * h), r(fy - a * h)]]
+            return tool_result({"ok": True, "operation": op, "kind": "line-circle", "intersections": pts})
+        if all(k in arguments for k in ("pointA", "pointB", "pointC", "pointD")):
+            p1, p2 = _point_vec(arguments["pointA"])[:2], _point_vec(arguments["pointB"])[:2]
+            p3, p4 = _point_vec(arguments["pointC"])[:2], _point_vec(arguments["pointD"])[:2]
+            a1, b1 = p2[1] - p1[1], p1[0] - p2[0]
+            c1 = a1 * p1[0] + b1 * p1[1]
+            a2, b2 = p4[1] - p3[1], p3[0] - p4[0]
+            c2 = a2 * p3[0] + b2 * p3[1]
+            det = a1 * b2 - a2 * b1
+            if abs(det) < 1e-12:
+                return tool_result({"ok": True, "operation": op, "kind": "line-line", "intersections": [], "note": "Lines are parallel or coincident."})
+            return tool_result({"ok": True, "operation": op, "kind": "line-line", "intersections": [[r((b2 * c1 - b1 * c2) / det), r((a1 * c2 - a2 * c1) / det)]]})
+        raise ValueError("geometry_calculate(operation='intersection') requires (pointA..pointD), (pointA, pointB, center, radius), or (center, radius, centerB, radiusB).")
+
+    if op == "transform":
+        if "points" not in arguments or "transform" not in arguments:
+            raise ValueError("geometry_calculate(operation='transform') requires points and transform.")
+        kind = arguments["transform"]
+        pts = [list(map(float, p)) for p in arguments["points"]]
+        transformed = []
+        if kind == "translate":
+            if "vector" not in arguments:
+                raise ValueError("transform='translate' requires vector.")
+            vec = list(map(float, arguments["vector"]))
+            for p in pts:
+                dim = max(len(p), len(vec))
+                pv, vv = _point_vec(p, dim), _point_vec(vec, dim)
+                transformed.append([r(pv[i] + vv[i]) for i in range(dim)])
+        elif kind == "dilate":
+            if "factor" not in arguments:
+                raise ValueError("transform='dilate' requires factor.")
+            k = float(arguments["factor"])
+            center = list(map(float, arguments.get("center", [0.0, 0.0])))
+            for p in pts:
+                dim = max(len(p), len(center))
+                pv, cv = _point_vec(p, dim), _point_vec(center, dim)
+                transformed.append([r(cv[i] + (pv[i] - cv[i]) * k) for i in range(dim)])
+        elif kind == "rotate":
+            if "angleDeg" not in arguments:
+                raise ValueError("transform='rotate' requires angleDeg.")
+            rad = math.radians(float(arguments["angleDeg"]))
+            cs, sn = math.cos(rad), math.sin(rad)
+            cx, cy = _point_vec(arguments.get("center", [0.0, 0.0]))[:2]
+            for p in pts:
+                dx, dy = p[0] - cx, p[1] - cy
+                out_p = [r(cx + dx * cs - dy * sn), r(cy + dx * sn + dy * cs)]
+                if len(p) == 3:
+                    out_p.append(r(p[2]))
+                transformed.append(out_p)
+        elif kind == "reflect":
+            if "pointA" not in arguments or "pointB" not in arguments:
+                raise ValueError("transform='reflect' requires mirror line pointA and pointB.")
+            p1, p2 = _point_vec(arguments["pointA"])[:2], _point_vec(arguments["pointB"])[:2]
+            dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+            length = math.hypot(dx, dy)
+            if length < 1e-12:
+                return tool_result({"ok": False, "error": "Mirror line pointA and pointB must be distinct."}, True)
+            a, b = -dy / length, dx / length
+            c = -(a * p1[0] + b * p1[1])
+            for p in pts:
+                d = a * p[0] + b * p[1] + c
+                out_p = [r(p[0] - 2 * a * d), r(p[1] - 2 * b * d)]
+                if len(p) == 3:
+                    out_p.append(r(p[2]))
+                transformed.append(out_p)
+        return tool_result({"ok": True, "operation": op, "transform": kind, "points": transformed})
+
+    raise ValueError(f"Unsupported geometry operation: {op}")
+
+
+def _run_prepare_geometry(arguments):
+    objects = []
+    for idx, raw in enumerate(arguments["objects"]):
+        obj = dict(raw)
+        obj.setdefault("visible", True)
+        obj.setdefault("color", "#4f46e5")
+        obj.setdefault("label", obj["id"])
+        if obj["type"] == "point" and ("x" not in obj or "y" not in obj):
+            raise ValueError(f"objects[{idx}] of type 'point' requires numeric x and y.")
+        objects.append(obj)
+    view = {"cx": 0, "cy": 0, "scale": 52}
+    if "view" in arguments:
+        view.update(arguments["view"])
+    doc_out = {
+        "ok": True,
+        "format": "caveqis-geometry",
+        "version": 1,
+        "view": view,
+        "objects": objects,
+    }
+    if "sliders" in arguments:
+        doc_out["sliders"] = [dict(s) for s in arguments["sliders"]]
+    return tool_result(doc_out)
+
+
+def _run_evaluate_table(arguments):
+    import sympy as sp
+    from engine import InputError, Parser
+
+    exprs_raw = [e.strip() for e in arguments["expressions"]]
+    if not all(exprs_raw):
+        raise ValueError("Each expression in 'expressions' must be non-empty.")
+    var1_name = arguments.get("variable", "x").strip() or "x"
+    var2_name = arguments.get("secondVariable", "y").strip() or "y"
+    degrees = arguments.get("angle", "rad") == "deg"
+    places = arguments.get("decimalPlaces", 6)
+
+    parser = Parser(assumption="real", degrees=degrees)
+    parsed_exprs = []
+    for raw in exprs_raw:
+        # Strip leading "y =" or "z =" if supplied
+        cleaned = raw
+        if "=" in cleaned:
+            lhs, rhs = cleaned.split("=", 1)
+            if lhs.strip() in ("y", "z", "f(x)", "f(x,y)", "f(x, y)"):
+                cleaned = rhs.strip()
+        try:
+            parsed_exprs.append(parser.parse(cleaned))
+        except InputError as exc:
+            return tool_result({"ok": False, "error": f"Failed to parse '{raw}': {exc}"}, True)
+
+    extra_subs = {}
+    if arguments.get("substitutions"):
+        for piece in arguments["substitutions"].split(","):
+            if "=" in piece:
+                k, v = piece.split("=", 1)
+                extra_subs[parser.symbol(k.strip())] = parser.parse(v.strip())
+
+    has_y = "yValues" in arguments
+    if "xValues" in arguments:
+        x_specs = arguments["xValues"]
+        try:
+            x_vals = [parser.parse(item) for item in x_specs]
+        except InputError as exc:
+            return tool_result({"ok": False, "error": f"Invalid xValues entry: {exc}"}, True)
+        y_vals = None
+        if has_y:
+            if len(arguments["yValues"]) != len(x_vals):
+                raise ValueError("yValues must have the same length as xValues.")
+            try:
+                y_vals = [parser.parse(item) for item in arguments["yValues"]]
+            except InputError as exc:
+                return tool_result({"ok": False, "error": f"Invalid yValues entry: {exc}"}, True)
+    else:
+        if "start" not in arguments or "step" not in arguments:
+            raise ValueError("evaluate_table requires either xValues or (start and step).")
+        start = float(arguments["start"])
+        step = float(arguments["step"])
+        count = int(arguments.get("count", 7))
+        x_vals = [sp.Rational(str(round(start + i * step, 12))) for i in range(count)]
+        y_vals = None
+
+    sym1 = parser.symbol(var1_name)
+    sym2 = parser.symbol(var2_name) if has_y else None
+    rows = []
+    for idx, xv in enumerate(x_vals):
+        subs_map = dict(extra_subs)
+        subs_map[sym1] = xv
+        row_obj = {"x": str(xv)}
+        try:
+            xf = float(xv.evalf())
+            if math.isfinite(xf):
+                row_obj["xNumeric"] = _round_num(xf, places)
+        except Exception:
+            pass
+        if has_y and y_vals is not None:
+            yv = y_vals[idx]
+            subs_map[sym2] = yv
+            row_obj["y"] = str(yv)
+            try:
+                yf = float(yv.evalf())
+                if math.isfinite(yf):
+                    row_obj["yNumeric"] = _round_num(yf, places)
+            except Exception:
+                pass
+        outputs = []
+        for expr in parsed_exprs:
+            try:
+                val = sp.simplify(expr.subs(subs_map))
+                num_val = None
+                if val.is_number:
+                    try:
+                        fv = float(val.evalf(places + 6))
+                        if math.isfinite(fv):
+                            num_val = _round_num(fv, places)
+                    except Exception:
+                        num_val = None
+                outputs.append({"exact": str(val), "decimal": num_val})
+            except Exception:
+                outputs.append({"exact": None, "decimal": None})
+        row_obj["values"] = outputs
+        rows.append(row_obj)
+
+    return tool_result({
+        "ok": True,
+        "expressions": exprs_raw,
+        "variable": var1_name,
+        **({"secondVariable": var2_name} if has_y else {}),
+        "rowCount": len(rows),
+        "rows": rows,
+    })
+
+
+def _quantile(sorted_vals, p):
+    idx = (len(sorted_vals) - 1) * p
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    w = idx - lo
+    return sorted_vals[lo] * (1 - w) + sorted_vals[hi] * w
+
+
+def _run_statistics_number_theory(arguments):
+    op = arguments["operation"]
+    places = arguments.get("decimalPlaces", 6)
+    r = lambda v: _round_num(v, places)
+
+    if op == "descriptive":
+        if "values" not in arguments:
+            raise ValueError("statistics_number_theory(operation='descriptive') requires values.")
+        vals = [float(v) for v in arguments["values"]]
+        n = len(vals)
+        sv = sorted(vals)
+        total = sum(vals)
+        mean = total / n
+        var_pop = sum((v - mean) ** 2 for v in vals) / n
+        var_samp = sum((v - mean) ** 2 for v in vals) / (n - 1) if n > 1 else None
+        q1, med, q3 = _quantile(sv, 0.25), _quantile(sv, 0.5), _quantile(sv, 0.75)
+        return tool_result({
+            "ok": True, "operation": op, "count": n, "sum": r(total),
+            "mean": r(mean), "median": r(med), "min": r(sv[0]), "max": r(sv[-1]),
+            "range": r(sv[-1] - sv[0]),
+            "q1": r(q1), "q3": r(q3), "iqr": r(q3 - q1),
+            "populationVariance": r(var_pop), "populationStdev": r(math.sqrt(var_pop)),
+            "sampleVariance": r(var_samp) if var_samp is not None else None,
+            "sampleStdev": r(math.sqrt(var_samp)) if var_samp is not None else None,
+        })
+
+    if op == "regression":
+        if "xValues" not in arguments or "yValues" not in arguments:
+            raise ValueError("statistics_number_theory(operation='regression') requires xValues and yValues.")
+        xs, ys = [float(v) for v in arguments["xValues"]], [float(v) for v in arguments["yValues"]]
+        if len(xs) != len(ys):
+            raise ValueError("xValues and yValues must have the same length.")
+        n = len(xs)
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((x - mx) ** 2 for x in xs)
+        syy = sum((y - my) ** 2 for y in ys)
+        sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+        if sxx < 1e-15:
+            return tool_result({"ok": False, "error": "xValues have zero variance; linear regression is undefined."}, True)
+        slope = sxy / sxx
+        intercept = my - slope * mx
+        corr = sxy / math.sqrt(sxx * syy) if syy > 1e-15 else 1.0
+        return tool_result({
+            "ok": True, "operation": op, "count": n,
+            "slope": r(slope), "intercept": r(intercept),
+            "r": r(corr), "rSquared": r(corr * corr),
+            "equation": f"y = {r(slope)}*x + {r(intercept)}",
+        })
+
+    if op == "distribution":
+        dist = arguments.get("distribution")
+        if not dist or "x" not in arguments:
+            raise ValueError("statistics_number_theory(operation='distribution') requires distribution and x.")
+        x = float(arguments["x"])
+        if dist == "normal":
+            mu = float(arguments.get("mean", 0.0))
+            sigma = float(arguments.get("sigma", 1.0))
+            z = (x - mu) / sigma
+            pdf = math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
+            cdf = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+            return tool_result({"ok": True, "operation": op, "distribution": dist, "x": r(x), "mean": r(mu), "sigma": r(sigma), "pdf": r(pdf), "cdf": r(cdf)})
+        if dist == "binomial":
+            if "n" not in arguments or "p" not in arguments:
+                raise ValueError("binomial distribution requires n and p.")
+            n = int(arguments["n"])
+            p = float(arguments["p"])
+            k = int(round(x))
+            if n < 0 or n > 1000 or abs(x - k) > 1e-9:
+                return tool_result({"ok": False, "error": "Binomial distribution requires integer 0 <= n <= 1000 and integer x."}, True)
+            pmf = math.comb(n, k) * (p ** k) * ((1.0 - p) ** (n - k)) if 0 <= k <= n else 0.0
+            cdf = sum(math.comb(n, i) * (p ** i) * ((1.0 - p) ** (n - i)) for i in range(0, min(n, k) + 1)) if k >= 0 else 0.0
+            return tool_result({"ok": True, "operation": op, "distribution": dist, "n": n, "p": r(p), "k": k, "pmf": r(pmf), "cdf": r(min(1.0, cdf))})
+        if dist == "poisson":
+            if "rate" not in arguments:
+                raise ValueError("poisson distribution requires rate.")
+            lam = float(arguments["rate"])
+            k = int(round(x))
+            if k < 0 or k > 1000 or abs(x - k) > 1e-9:
+                return tool_result({"ok": False, "error": "Poisson distribution requires integer 0 <= x <= 1000."}, True)
+            pmf = math.exp(-lam) if k == 0 else math.exp(k * math.log(lam) - lam - math.lgamma(k + 1)) if lam > 0 else (1.0 if k == 0 else 0.0)
+            cdf = sum((math.exp(-lam) if i == 0 else math.exp(i * math.log(lam) - lam - math.lgamma(i + 1)) if lam > 0 else 0.0) for i in range(0, k + 1))
+            return tool_result({"ok": True, "operation": op, "distribution": dist, "rate": r(lam), "k": k, "pmf": r(pmf), "cdf": r(min(1.0, cdf))})
+
+    if op == "combinatorics":
+        if "n" not in arguments:
+            raise ValueError("statistics_number_theory(operation='combinatorics') requires n.")
+        n = int(arguments["n"])
+        if n < 0 or n > 1000:
+            return tool_result({"ok": False, "error": "n must be an integer between 0 and 1000."}, True)
+        out = {"ok": True, "operation": op, "n": n, "factorial": str(math.factorial(n))}
+        if "k" in arguments:
+            k = int(arguments["k"])
+            if 0 <= k <= n:
+                out["k"] = k
+                out["nPr"] = str(math.perm(n, k))
+                out["nCr"] = str(math.comb(n, k))
+            else:
+                out["k"] = k
+                out["nPr"] = "0"
+                out["nCr"] = "0"
+        return tool_result(out)
+
+    if op == "prime_factors":
+        if "n" not in arguments:
+            raise ValueError("statistics_number_theory(operation='prime_factors') requires integer n.")
+        n = int(arguments["n"])
+        if abs(n) < 2:
+            return tool_result({"ok": True, "operation": op, "n": n, "isPrime": False, "factors": {}})
+        # Pure-Python factorization (zero SymPy startup cost, fast for |n| <= 1e12).
+        rem = abs(n)
+        factors = {}
+        for p in (2, 3):
+            cnt = 0
+            while rem % p == 0:
+                rem //= p
+                cnt += 1
+            if cnt:
+                factors[str(p)] = cnt
+        d = 5
+        while d * d <= rem:
+            for step in (d, d + 2):
+                if rem % step == 0:
+                    cnt = 0
+                    while rem % step == 0:
+                        rem //= step
+                        cnt += 1
+                    factors[str(step)] = cnt
+            d += 6
+        if rem > 1:
+            factors[str(rem)] = factors.get(str(rem), 0) + 1
+        divisors_count = 1
+        for e in factors.values():
+            divisors_count *= (e + 1)
+        is_prime = n > 1 and len(factors) == 1 and next(iter(factors.values())) == 1
+        return tool_result({
+            "ok": True, "operation": op, "n": n,
+            "isPrime": is_prime,
+            "factors": factors,
+            "divisorCount": divisors_count,
+        })
+
+    if op == "gcd_lcm":
+        if "values" not in arguments:
+            raise ValueError("statistics_number_theory(operation='gcd_lcm') requires integer values.")
+        ints = [int(v) for v in arguments["values"]]
+        if any(abs(v - float(raw)) > 1e-9 for v, raw in zip(ints, arguments["values"])):
+            return tool_result({"ok": False, "error": "All values for gcd_lcm must be integers."}, True)
+        g = math.gcd(*ints)
+        l = math.lcm(*ints)
+        return tool_result({"ok": True, "operation": op, "values": ints, "gcd": g, "lcm": l})
+
+    if op == "modular":
+        if "a" not in arguments or "modulus" not in arguments:
+            raise ValueError("statistics_number_theory(operation='modular') requires a and modulus.")
+        a, m = int(arguments["a"]), int(arguments["modulus"])
+        b = int(arguments.get("b", 1))
+        out = {"ok": True, "operation": op, "a": a, "b": b, "modulus": m, "aModM": a % m}
+        if b >= 0:
+            out["powMod"] = pow(a, b, m)
+        else:
+            if math.gcd(a, m) != 1:
+                return tool_result({"ok": False, "error": f"{a} has no modular inverse modulo {m}."}, True)
+            out["powMod"] = pow(a, b, m)
+        out["modularInverse"] = pow(a, -1, m) if math.gcd(a, m) == 1 else None
+        return tool_result(out)
+
+    if op == "base_convert":
+        if "value" not in arguments or "fromBase" not in arguments or "toBase" not in arguments:
+            raise ValueError("statistics_number_theory(operation='base_convert') requires value, fromBase, and toBase.")
+        raw_val = arguments["value"].strip()
+        fb, tb = int(arguments["fromBase"]), int(arguments["toBase"])
+        try:
+            num = int(raw_val, fb)
+        except ValueError:
+            return tool_result({"ok": False, "error": f"'{raw_val}' is not a valid base-{fb} integer."}, True)
+        digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        sign = "-" if num < 0 else ""
+        mag = abs(num)
+        if mag == 0:
+            converted = "0"
+        else:
+            buf = []
+            while mag > 0:
+                mag, rem = divmod(mag, tb)
+                buf.append(digits[rem])
+            converted = sign + "".join(reversed(buf))
+        return tool_result({"ok": True, "operation": op, "input": raw_val, "fromBase": fb, "toBase": tb, "decimal": str(num), "result": converted})
+
+    raise ValueError(f"Unsupported statistics_number_theory operation: {op}")
+
+
 def _run_list_capabilities(arguments):
     section = arguments.get("section", "all")
     payload = {"ok": True, "version": VERSION}
@@ -600,30 +1538,253 @@ def _run_list_capabilities(arguments):
             "matrix": list(MATRIX_OPS),
             "determinant": list(DETERMINANT_OPS),
             "date_calculate": ["difference", "offset"],
+            "geometry_calculate": list(GEOMETRY_OPS),
+            "statistics_number_theory": list(STATS_NT_OPS),
         }
     if section in ("all", "units"):
         payload["units"] = {cat: list(units.keys()) for cat, units in UNIT_TABLE.items()}
     if section in ("all", "syntax"):
         payload["syntax"] = {
             "powers": "x^2 or x**2",
+            "percent": "50% = 0.5, 200*15% = 30, 100+20% = 100.2",
             "roots": "sqrt(x), root(x, 3)",
             "logarithms": "ln(x), log(x, a), log10(x)",
             "calculus": "diff(f, x, n), integrate(f, x, a, b), limit(f, x, a), series(f, x, a, n), sum(a(n), n, 1, oo)",
             "matrices": "Comma-separated entries, newline or semicolon-separated rows (max 8x8)",
             "equations": "One equation per line; pass unknowns in variables (e.g. 'x, y' or 'y(x)')",
+            "graph3d": "z = sin(sqrt(x^2+y^2)), (cos(t), sin(t), t/2), x^2+y^2+z^2=9, vector((1,2,3))",
         }
     return tool_result(payload)
 
 
+def _default_live_bridge_path():
+    override = os.environ.get("CAVEQIS_LIVE_BRIDGE_FILE", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".caveqis" / "live-bridge.json"
+
+
+def _send_live_bridge_command(action, payload, wait_seconds=5.0):
+    """Send an authenticated command to a running local CAVEQIS window over 127.0.0.1."""
+    path = _default_live_bridge_path()
+    if not path.is_file():
+        return {"connected": False, "reason": "app_not_running"}
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+        base_url = str(info.get("url", "")).rstrip("/")
+        token = str(info.get("token", ""))
+        parsed = urlsplit(base_url)
+        if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost") or not parsed.port or not token:
+            return {"connected": False, "reason": "invalid_bridge_descriptor"}
+        body = json.dumps({"action": action, "payload": payload, "waitSeconds": wait_seconds}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/api/live/command",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+            },
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=max(2.0, wait_seconds + 1.5)) as resp:
+            reply = json.loads(resp.read().decode("utf-8"))
+        return {"connected": True, **reply}
+    except Exception:
+        return {"connected": False, "reason": "bridge_unreachable"}
+
+
+def _run_search_tools(arguments):
+    query = str(arguments.get("query", "")).strip().lower()
+    domain = arguments.get("domain", "all")
+    matches = []
+    for item in TOOLS:
+        t_domain = TOOL_DOMAINS.get(item["name"], "utility")
+        if domain != "all" and t_domain != domain:
+            continue
+        haystack = f"{item['name']} {t_domain} {item['description']}".lower()
+        if query and not all(tok in haystack for tok in query.split()):
+            continue
+        matches.append({
+            "name": item["name"],
+            "domain": t_domain,
+            "description": item["description"],
+        })
+    return tool_result({
+        "ok": True,
+        "mode": "on_demand",
+        "totalAvailable": len(TOOLS),
+        "matched": len(matches),
+        "tools": matches,
+        "hint": "Call describe_tool(name=...) for exact schema, then call_tool(name=..., arguments=...) or invoke the tool directly.",
+    })
+
+
+def _run_describe_tool(arguments):
+    names = []
+    if "name" in arguments:
+        names.append(arguments["name"])
+    if "names" in arguments:
+        names.extend(arguments["names"])
+    if not names:
+        raise ValueError("describe_tool requires 'name' or 'names'.")
+    described = []
+    missing = []
+    for n in dict.fromkeys(names):
+        spec = TOOL_BY_NAME.get(n) or ENTRY_TOOL_BY_NAME.get(n)
+        if spec:
+            described.append({
+                "name": spec["name"],
+                "domain": TOOL_DOMAINS.get(spec["name"], "meta"),
+                "description": spec["description"],
+                "inputSchema": spec["inputSchema"],
+            })
+        else:
+            missing.append(n)
+    if not described:
+        available = ", ".join(TOOL_BY_NAME.keys())
+        raise ValueError(f"Unknown tool(s): {', '.join(missing)}. Available: {available}.")
+    return tool_result({"ok": True, "tools": described, **({"unknown": missing} if missing else {})})
+
+
+def _run_app_control(arguments):
+    action = arguments["action"]
+    if action == "navigate":
+        page = arguments.get("page")
+        if not page:
+            raise ValueError("app_control(action='navigate') requires 'page'.")
+        bridge = _send_live_bridge_command("navigate", {"page": page}, wait_seconds=3.0)
+        return tool_result({
+            "ok": True,
+            "action": action,
+            "page": page,
+            "appliedToApp": bool(bridge.get("delivered")),
+            "bridge": bridge,
+        })
+
+    if action == "get_state":
+        bridge = _send_live_bridge_command("get_state", {}, wait_seconds=3.0)
+        return tool_result({
+            "ok": True,
+            "action": action,
+            "appliedToApp": bool(bridge.get("delivered")),
+            "state": (bridge.get("ack") or {}).get("state"),
+            "bridge": bridge,
+        })
+
+    if action == "plot_graph":
+        if "expressions" not in arguments:
+            raise ValueError("app_control(action='plot_graph') requires 'expressions'.")
+        rows = [v.strip() for v in arguments["expressions"]]
+        if not all(rows):
+            raise ValueError("Each expression in 'expressions' must be non-empty.")
+        styles = arguments.get("styles") or []
+        doc_rows = []
+        for idx, v in enumerate(rows):
+            row_entry = {"text": v, "visible": True}
+            if idx < len(styles) and isinstance(styles[idx], dict) and styles[idx]:
+                row_entry["style"] = dict(styles[idx])
+            doc_rows.append(row_entry)
+        doc = {
+            "version": 2,
+            "mode": arguments.get("mode", "2d"),
+            "rows": doc_rows,
+            "sliders": dict(arguments.get("sliders", {})),
+            "view": {"x": 0, "y": 0, "span": 13, "xSpan": 0, "ySpan": 0, **(arguments.get("view") or {})},
+            "settings": {"tMin": 0, "tMax": math.tau, "thetaMin": 0, "thetaMax": math.tau},
+            "options": {"grid": True, "intersections": True, "trace": True},
+        }
+        if "view3d" in arguments:
+            doc["view3d"] = dict(arguments["view3d"])
+        if "title" in arguments:
+            doc["title"] = arguments["title"].strip()
+        bridge = _send_live_bridge_command("plot_graph", {"document": doc, "replace": arguments.get("replace", True)}, wait_seconds=4.0)
+        return tool_result({
+            "ok": True,
+            "action": action,
+            "appliedToApp": bool(bridge.get("delivered")),
+            "document": doc,
+            "bridge": bridge,
+        })
+
+    if action == "draw_geometry":
+        if "objects" not in arguments:
+            raise ValueError("app_control(action='draw_geometry') requires 'objects'.")
+        prep_args = {"objects": arguments["objects"]}
+        if "view" in arguments:
+            prep_args["view"] = arguments["view"]
+        if "geoSliders" in arguments:
+            prep_args["sliders"] = arguments["geoSliders"]
+        prep = _run_prepare_geometry(prep_args)
+        doc = prep["structuredContent"]
+        bridge = _send_live_bridge_command("draw_geometry", {"document": doc, "replace": arguments.get("replace", True)}, wait_seconds=4.0)
+        return tool_result({
+            "ok": True,
+            "action": action,
+            "appliedToApp": bool(bridge.get("delivered")),
+            "document": doc,
+            "bridge": bridge,
+        })
+
+    if action == "calculate":
+        calc_fields = {}
+        for k in ("category", "operation", "expression", "variables", "lower", "upper", "bounds",
+                  "point", "direction", "order", "matrixA", "matrixB", "scalar", "power",
+                  "angle", "assumption", "decimalPlaces", "lang"):
+            if k in arguments:
+                calc_fields[k] = arguments[k]
+        calc_fields.setdefault("category", "calculate")
+        calc_fields.setdefault("lang", "en")
+        run_now = arguments.get("run", True)
+        bridge = _send_live_bridge_command("calculate", {"fields": calc_fields, "run": run_now}, wait_seconds=8.0)
+        ack_result = (bridge.get("ack") or {}).get("result")
+        if ack_result is None and run_now:
+            calc = _calc_mod()
+            if calc.valid_calculation(calc_fields):
+                ack_result = calc.compute_bounded(calc_fields, wait_timeout=10.0)
+        return tool_result({
+            "ok": bool(ack_result.get("ok", True)) if isinstance(ack_result, dict) else True,
+            "action": action,
+            "appliedToApp": bool(bridge.get("delivered")),
+            "fields": calc_fields,
+            "result": ack_result,
+            "bridge": bridge,
+        })
+
+    raise ValueError(f"Unsupported app_control action: {action}")
+
+
 def call_tool(params):
     tool_name = params.get("name")
-    definition = next((item for item in TOOLS if item["name"] == tool_name), None)
     arguments = params.get("arguments", {})
-    if not definition:
-        available = ", ".join(item["name"] for item in TOOLS)
-        raise ValueError(f"Unknown tool {tool_name!r}. Available tools: {available}.")
     if not isinstance(arguments, dict):
         raise ValueError("Tool 'arguments' must be a JSON object.")
+
+    # Handle meta on-demand entry tools first (zero SymPy overhead)
+    if tool_name in ("search_tools", "describe_tool", "call_tool"):
+        meta_def = ENTRY_TOOL_BY_NAME[tool_name]
+        schema = meta_def["inputSchema"]
+        properties = schema["properties"]
+        for req in schema["required"]:
+            if req not in arguments:
+                raise ValueError(f"Missing required parameter '{req}' for tool '{tool_name}'.")
+        for key, value in arguments.items():
+            if key not in properties:
+                allowed = ", ".join(properties.keys())
+                raise ValueError(f"Unknown parameter '{key}' for tool '{tool_name}'. Allowed parameters: {allowed}.")
+            err = _describe_invalid(key, value, properties[key])
+            if err:
+                raise ValueError(err)
+        if tool_name == "search_tools":
+            return _run_search_tools(arguments)
+        if tool_name == "describe_tool":
+            return _run_describe_tool(arguments)
+        return call_tool({"name": arguments["name"], "arguments": arguments["arguments"]})
+
+    definition = TOOL_BY_NAME.get(tool_name)
+    if not definition:
+        available = ", ".join(TOOL_BY_NAME.keys())
+        raise ValueError(f"Unknown tool {tool_name!r}. Available tools: {available}.")
     schema = definition["inputSchema"]
     properties = schema["properties"]
     for req in schema["required"]:
@@ -638,10 +1799,12 @@ def call_tool(params):
             raise ValueError(err)
 
     name = definition["name"]
+    if name == "app_control":
+        return _run_app_control(arguments)
     if name == "prepare_graph":
         rows = [value.strip() for value in arguments["expressions"]]
         if not all(rows):
-            raise ValueError("Each expression in 'expressions' must be a non-empty string.")
+            raise ValueError("Each expression in 'expressions' must be non-empty string.")
         view = {"x": 0, "y": 0, "span": 13, "xSpan": 0, "ySpan": 0}
         if "view" in arguments:
             view.update(arguments["view"])
@@ -653,24 +1816,45 @@ def call_tool(params):
         options = {"grid": True, "intersections": True, "trace": True}
         if "options" in arguments:
             options.update(arguments["options"])
+        styles = arguments.get("styles") or []
+        doc_rows = []
+        for idx, value in enumerate(rows):
+            row_entry = {"text": value, "visible": True}
+            if idx < len(styles) and isinstance(styles[idx], dict) and styles[idx]:
+                row_entry["style"] = dict(styles[idx])
+            doc_rows.append(row_entry)
         document = {
             "version": 2,
-            "rows": [{"text": value, "visible": True} for value in rows],
+            "rows": doc_rows,
             "sliders": dict(arguments.get("sliders", {})),
             "view": view,
             "settings": settings,
             "options": options,
         }
+        if "mode" in arguments:
+            document["mode"] = arguments["mode"]
+        if "view3d" in arguments:
+            document["view3d"] = dict(arguments["view3d"])
         if "title" in arguments:
             document["title"] = arguments["title"].strip()
         return tool_result(document)
 
+    if name == "geometry_calculate":
+        return _run_geometry_calculate(arguments)
+    if name == "prepare_geometry":
+        return _run_prepare_geometry(arguments)
+    if name == "evaluate_table":
+        return _run_evaluate_table(arguments)
+    if name == "statistics_number_theory":
+        return _run_statistics_number_theory(arguments)
     if name == "convert_units":
         return _run_convert_units(arguments)
     if name == "date_calculate":
         return _run_date_calculate(arguments)
     if name == "list_capabilities":
         return _run_list_capabilities(arguments)
+
+    calc = _calc_mod()
     if name == "batch_calculate":
         batch_lang = arguments.get("lang", "en")
         deadline = monotonic() + 12.0
@@ -679,16 +1863,16 @@ def call_tool(params):
         for idx, item in enumerate(arguments["items"]):
             payload_item = dict(item)
             payload_item.setdefault("lang", batch_lang)
-            if not valid_calculation(payload_item):
+            if not calc.valid_calculation(payload_item):
                 raise ValueError(f"Invalid calculation object at items[{idx}].")
             remaining = deadline - monotonic()
             if remaining <= 0.05:
-                outcome = localize_outcome(
+                outcome = calc.localize_outcome(
                     {"ok": False, "error": "计算超过 12 秒已停止，请减小问题规模或简化表达式。"},
                     payload_item["lang"],
                 )
             else:
-                outcome = compute_bounded(payload_item, seconds=remaining, wait_timeout=min(remaining, 10.0))
+                outcome = calc.compute_bounded(payload_item, seconds=remaining, wait_timeout=min(remaining, 10.0))
             if not outcome.get("ok"):
                 any_error = True
             results.append(outcome)
@@ -721,9 +1905,9 @@ def call_tool(params):
         data["operation"] = "equation_matrix"
         data["matrixEquation"] = encoded
 
-    if not valid_calculation(data):
+    if not calc.valid_calculation(data):
         raise ValueError("Invalid calculation fields.")
-    outcome = compute_bounded(data, wait_timeout=10.0)
+    outcome = calc.compute_bounded(data, wait_timeout=10.0)
     return tool_result(outcome, not outcome["ok"])
 
 
@@ -731,7 +1915,9 @@ def error(code, message, request_id=None):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def dispatch(raw):
+def dispatch(raw, all_tools=None):
+    if all_tools is None:
+        all_tools = os.environ.get("CAVEQIS_MCP_ALL_TOOLS") == "1"
     try:
         message = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -755,7 +1941,7 @@ def dispatch(raw):
         elif method == "ping":
             outcome = {}
         elif method == "tools/list":
-            outcome = {"tools": TOOLS}
+            outcome = {"tools": TOOLS if all_tools else ENTRY_TOOLS}
         elif method == "tools/call":
             outcome = call_tool(params)
         else:
@@ -772,9 +1958,10 @@ def encode(value):
     return json.dumps(value, allow_nan=False).encode("utf-8")
 
 
-def stdio():
-    # Pre-warm SymPy in a silent daemon thread so the first Agent math call is fast.
-    Thread(target=warmup_engine, daemon=True, name="caveqis-mcp-warmup").start()
+def stdio(all_tools=None):
+    # Strictly lazy-loaded: SymPy is NOT imported until a symbolic tool is invoked.
+    if all_tools is None:
+        all_tools = ("--all-tools" in sys.argv[1:]) or (os.environ.get("CAVEQIS_MCP_ALL_TOOLS") == "1")
     source, destination = sys.stdin.buffer, sys.stdout.buffer
     while raw := source.readline(MAX_MESSAGE + 1):
         if len(raw) > MAX_MESSAGE:
@@ -782,7 +1969,7 @@ def stdio():
                 raw = source.readline(MAX_MESSAGE + 1)
             response = error(-32600, "Request exceeds the size limit")
         else:
-            response = dispatch(raw)
+            response = dispatch(raw, all_tools=all_tools)
         if response is not None:
             destination.write(encode(response) + b"\n")
             destination.flush()

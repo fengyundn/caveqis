@@ -20,7 +20,7 @@ def request(method, params=None, identifier=1):
     return json.dumps(message).encode("utf-8")
 
 
-def call(name, **arguments):
+def call(name, /, **arguments):
     return dispatch(request("tools/call", {"name": name, "arguments": arguments}))
 
 
@@ -58,14 +58,27 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.0.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.7.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
+        # Default stdio mode exposes 4 lightweight on-demand entry tools.
+        self.assertEqual(
+            {entry["name"] for entry in listed["result"]["tools"]},
+            {"search_tools", "describe_tool", "call_tool", "app_control"},
+        )
+        # --all-tools exposes the full 17-tool catalog.
+        full_run = subprocess.run(
+            [sys.executable, str(program), "--all-tools"], input=b"\n".join(messages) + b"\n",
+            capture_output=True, check=True, timeout=20,
+        )
+        _, full_listed = [json.loads(line) for line in full_run.stdout.splitlines()]
         expected_tools = {
             "calculate", "evaluate_expression", "solve", "calculus", "matrix",
             "determinant", "solve_matrix_equation", "batch_calculate",
-            "convert_units", "date_calculate", "prepare_graph", "list_capabilities",
+            "convert_units", "date_calculate", "prepare_graph",
+            "geometry_calculate", "prepare_geometry", "evaluate_table",
+            "statistics_number_theory", "app_control", "list_capabilities",
         }
-        self.assertEqual({entry["name"] for entry in listed["result"]["tools"]}, expected_tools)
+        self.assertEqual({entry["name"] for entry in full_listed["result"]["tools"]}, expected_tools)
 
     def test_enriched_math_tools(self):
         ev = call("evaluate_expression", expression="(x^2-1)/(x-1)", operation="cancel")["result"]["structuredContent"]
@@ -123,10 +136,10 @@ class ToolTests(unittest.TestCase):
 
         caps = call("list_capabilities", section="all")["result"]["structuredContent"]
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["version"], "2.0.0")
+        self.assertEqual(caps["version"], "2.7.0")
         self.assertIn("temperature", caps["units"])
         self.assertIn("calculate", caps["categories"])
-        self.assertEqual(len(caps["tools"]), 12)
+        self.assertEqual(len(caps["tools"]), 17)
 
     def test_v2_english_defaults_steps_and_field_errors(self):
         # Default MCP output is English with optional lang="zh" and key intermediate steps.
@@ -150,10 +163,46 @@ class ToolTests(unittest.TestCase):
         self.assertIn("mode", bad_mode["error"]["message"])
         self.assertIn("solve", bad_mode["error"]["message"])
 
-        # Schema exposes explicit category enum on calculate tool.
-        listed = dispatch(request("tools/list"))["result"]["tools"]
-        calc_tool = next(t for t in listed if t["name"] == "calculate")
+        # Schema exposes explicit category enum on calculate tool via --all-tools or describe_tool.
+        described = call("describe_tool", name="calculate")["result"]["structuredContent"]["tools"]
+        calc_tool = described[0]
         self.assertIn("calculate", calc_tool["inputSchema"]["properties"]["category"]["enum"])
+
+    def test_v270_pinpoint_errors_and_new_graph_geometry_schemas(self):
+        # Pinpoint syntax error carries column & token metadata
+        err_calc = call("evaluate_expression", expression="sin(x))")["result"]["structuredContent"]
+        self.assertFalse(err_calc["ok"])
+        self.assertIn("error_detail", err_calc)
+        self.assertEqual(err_calc["error_detail"]["column"], 7)
+        self.assertEqual(err_calc["error_detail"]["token"], ")")
+
+        # prepare_graph supports per-row styles and list curve families
+        styled = call(
+            "prepare_graph",
+            expressions=["k = [1...4]", "y = k*x"],
+            styles=[{}, {"color": "#ef4444", "lineStyle": "dashed", "lineWidth": 3, "opacity": 0.85}],
+        )["result"]["structuredContent"]
+        self.assertEqual(styled["rows"][1]["style"]["lineStyle"], "dashed")
+        self.assertEqual(styled["rows"][1]["style"]["color"], "#ef4444")
+
+        # prepare_geometry supports point_on, arc, tangent, expr_point, dashed, showLabel, and sliders
+        geo = call(
+            "prepare_geometry",
+            sliders=[{"name": "a", "value": 1.0, "min": -6, "max": 6, "step": 0.1}],
+            objects=[
+                {"id": "o1", "type": "point", "x": 0, "y": 0, "label": "O"},
+                {"id": "r1", "type": "point", "x": 2, "y": 0, "label": "R"},
+                {"id": "c1", "type": "circle", "c": "o1", "p": "r1"},
+                {"id": "g1", "type": "point_on", "host": "c1", "t": 1.0, "label": "P"},
+                {"id": "t1", "type": "tangent", "circle": "c1", "p": "g1", "dashed": True, "showLabel": False},
+                {"id": "arc1", "type": "arc", "c": "o1", "a": "r1", "b": "g1"},
+                {"id": "ep1", "type": "expr_point", "xExpr": "3*cos(a)", "yExpr": "3*sin(a)"},
+            ],
+        )["result"]["structuredContent"]
+        self.assertTrue(geo["ok"])
+        self.assertEqual(len(geo["sliders"]), 1)
+        self.assertEqual(geo["objects"][4]["dashed"], True)
+        self.assertEqual(geo["objects"][4]["showLabel"], False)
 
 
 class MobileTransportTests(unittest.TestCase):
@@ -177,7 +226,7 @@ class MobileTransportTests(unittest.TestCase):
         self.assertEqual(post(headers, Host="example.test")[0], 403)
         status, result = post(headers)
         self.assertEqual(status, 200)
-        self.assertEqual(len(json.loads(result)["result"]["tools"]), 12)
+        self.assertEqual(len(json.loads(result)["result"]["tools"]), 4)
         client.request("GET", url.path, headers=headers)
         result = client.getresponse()
         self.assertEqual(result.status, 405)

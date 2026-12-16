@@ -23,7 +23,8 @@ function workspace({history=[],hash="",graph,android=false,desktop=false,userAge
   };
   window.localStorage.setItem("shuyan-history-v1",JSON.stringify(history));
   window.eval(fs.readFileSync(path.join(root,"static/math-input.js"),"utf8"));
-  const programs = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-tool.js","formula-builder.js"].map(script => fs.readFileSync(path.join(root,"static",script),"utf8"));
+  window.eval(fs.readFileSync(path.join(root,"static/formula-preview.js"),"utf8"));
+  const programs = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-3d.js","graph-tool.js","geometry-tool.js","formula-builder.js"].map(script => fs.readFileSync(path.join(root,"static",script),"utf8"));
   if (android) {
     window.CaveqisNative = {isSystemDark:()=>systemTheme.matches};
     programs.push(fs.readFileSync(path.join(root,"android/app/src/main/web/android.js"),"utf8"));
@@ -72,9 +73,9 @@ test("science has one math input and a shared operation selector",()=>{
     assert.equal(app.$("#assumption-setting").hidden,true);
     assert.equal(app.$("#precision").value,"6");
     assert.deepEqual([...app.window.document.querySelectorAll(".nav-item[data-category]")].map(button => button.dataset.category),
-      ["calculate","equations","date","converter","graph","settings"]);
+      ["calculate","equations","date","converter","graph","geometry","settings"]);
     const guide = app.$("#help-sidebar");
-    assert.equal(guide.previousElementSibling.dataset.category,"graph");
+    assert.equal(guide.previousElementSibling.dataset.category,"geometry");
     app.$("#help-dialog").showModal = () => { app.$("#help-dialog").open = true; };
     guide.click();
     assert.equal(app.$("#help-dialog").open,true);
@@ -188,7 +189,8 @@ test("graphing loads example curves, updates its table with a slider and preserv
     };
     assert.equal(app.$("#graph-panel").hidden,false);
     assert.equal(app.$("#page-title").textContent,"Graphing");
-    assert.equal(app.$("#graph-table-body tr").textContent,"-37");
+    assert.equal(app.$("#graph-table-body tr .graph-table-input").value,"-2");
+    assert.equal(app.$("#graph-table-body tr .table-output-cell").textContent,"2");
     const library=app.$("#graph-library");
     library.showModal=()=>library.open=true;
     library.close=()=>library.open=false;
@@ -198,10 +200,10 @@ test("graphing loads example curves, updates its table with a slider and preserv
     app.$('[data-graph-example="sliders"]').click();
     assert.equal(library.open,false);
     assert.deepEqual([...app.window.document.querySelectorAll("[data-parameter]")].map(row=>row.dataset.parameter),["a","b","c"]);
-    change("#graph-table-start","1","input");
-    const before=app.$("#graph-table-body tr td:last-child").textContent;
+    change("#graph-table-body tr .graph-table-input","1","input");
+    const before=app.$("#graph-table-body tr .table-output-cell").textContent;
     change('[data-parameter="a"] input[type="number"]',"2","input");
-    const after=app.$("#graph-table-body tr td:last-child").textContent;
+    const after=app.$("#graph-table-body tr .table-output-cell").textContent;
     assert.ok(Math.abs(Number(after)-2*Number(before))<1e-6);
     app.$('.graph-visibility').click();
     assert.equal(app.$('.graph-visibility').getAttribute("aria-pressed"),"false");
@@ -511,12 +513,16 @@ test("each calculation type shows its own operators and examples",()=>{
   const app=workspace();
   try {
     assert.equal(app.$(".operator-buttons"),null);
-    for (const [category,own,other] of [["integral","∫","∂"],["derivative","∂","∫"],["analysis","lim","∑"],["series","∑","lim"],["determinant","det","∑"]]) {
+    for (const [category,own,other] of [["integral","∫","∂"],["derivative","∂","∫"],["analysis","lim","∑"],["series","∑","lim"]]) {
       app.chooseType(category);
       assert.ok(app.$(`[data-operator="${own}"]`));
       assert.equal(app.$(`[data-operator="${other}"]`),null);
       assert.ok(app.$("#examples").querySelectorAll("button").length>=3);
     }
+    // Calculations -> Determinant intentionally omits the det operator button (matrix rows only)
+    app.chooseType("determinant");
+    assert.equal(app.$('[data-operator="det"]'),null);
+    assert.ok(app.$("#examples").querySelectorAll("button").length>=3);
     app.$('[data-category="equations"]').click();
     for (const symbol of ["∫","∂","df","lim","∑","Tₙ","det"]) assert.ok(app.$(`[data-operator="${symbol}"]`));
     assert.equal(app.$('[data-operator="[A]"]'),null);
@@ -863,13 +869,13 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
       checkArgs.push(opts);
       return opts?.prerelease
         ? {
-            ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0-beta.1", releaseTag:"v2.1.0-beta.1",
-            releaseName:"CAVEQIS 2.1.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0-beta.1",
+            ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0-beta.1", releaseTag:"v2.8.0-beta.1",
+            releaseName:"CAVEQIS 2.8.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0-beta.1",
             prerelease:true, body:"### Highlights\n- Faster warmup\n- <script>alert(1)</script> safe text"
           }
         : {
-            ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0", releaseTag:"v2.1.0",
-            releaseName:"CAVEQIS 2.1.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0",
+            ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0", releaseTag:"v2.8.0",
+            releaseName:"CAVEQIS 2.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0",
             prerelease:false, body:"### What's New\n- Item A\n- Item B"
           };
     };
@@ -877,12 +883,12 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     const sidebarVersion = app.$("#sidebar-version-github");
     assert.ok(sidebarVersion);
     assert.ok(sidebarVersion.querySelector("svg.github-icon"));
-    assert.equal(app.$("#sidebar-bottom-version").textContent, "v2.0.0");
+    assert.equal(app.$("#sidebar-bottom-version").textContent, "v2.7.0");
     sidebarVersion.click();
     assert.equal(opened.at(-1), "https://github.com/fengyundn/caveqis");
 
     const updateBtn = app.$("#check-update-sidebar");
-    assert.match(updateBtn.textContent,/v2\.0\.0/);
+    assert.match(updateBtn.textContent,/v2\.7\.0/);
     const updateDialog = app.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
     updateDialog.close = () => { updateDialog.open = false; };
@@ -892,17 +898,17 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     assert.equal(updateDialog.open,true);
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, false);
-    assert.match(app.$("#update-title").textContent,/New version found: v2\.1\.0/);
+    assert.match(app.$("#update-title").textContent,/New version found: v2\.8\.0/);
     assert.match(app.$("#update-mode-subtitle").textContent,/Local update/);
     assert.equal(app.$("#update-notes-panel").hidden, false);
     assert.match(app.$("#update-notes-content").textContent,/Item A/);
     assert.equal(app.$("#update-cancel").hidden, false);
     assert.equal(app.$("#update-download-latest").hidden, false);
     app.$("#update-download-latest").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v2.1.0/CAVEQIS-Setup-2.1.0-win-x64.exe");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v2.8.0/CAVEQIS-Setup-2.8.0-win-x64.exe");
     assert.equal(app.$("#update-open-release").hidden,false);
     app.$("#update-open-release").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0");
 
     // Enable Pre-Release, close dialog, reopen dialog -> checks pre-releases and sanitizes Markdown notes.
     const preToggle = app.$("#update-prerelease");
@@ -915,20 +921,20 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, true);
-    assert.match(app.$("#update-title").textContent,/2\.1\.0-beta\.1/);
+    assert.match(app.$("#update-title").textContent,/2\.8\.0-beta\.1/);
     assert.equal(app.$("#update-prerelease-badge").hidden, false);
     assert.equal(app.$("#update-notes-content").querySelector("script"), null);
     assert.match(app.$("#update-notes-content").textContent, /<script>alert\(1\)<\/script>/);
 
     app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"2.0.0", latestVersion:"2.0.0", releaseTag:"v2.0.0",
-      releaseName:"CAVEQIS 2.0.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.0.0",
+      ok:true, currentVersion:"2.7.0", latestVersion:"2.7.0", releaseTag:"v2.7.0",
+      releaseName:"CAVEQIS 2.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.7.0",
       prerelease:false, body:""
     });
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(app.$("#update-download-latest").hidden,true);
-    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v2.0.0");
+    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v2.7.0");
 
     const aboutDialog = app.$("#about-dialog");
     aboutDialog.showModal = () => { aboutDialog.open = true; };
@@ -954,8 +960,8 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
   try {
     android.window.CaveqisPlatform.openExternal = url => androidOpened.push(url);
     android.window.CaveqisPlatform.checkUpdate = async () => ({
-      ok:true, currentVersion:"2.0.0", latestVersion:"2.1.0", releaseTag:"v2.1.0",
-      releaseName:"CAVEQIS 2.1.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.1.0",
+      ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0", releaseTag:"v2.8.0",
+      releaseName:"CAVEQIS 2.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0",
       prerelease:false, body:"- Android update notes"
     });
     const updateDialog = android.$("#update-dialog");
@@ -963,9 +969,8 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     android.$("#check-update-sidebar").click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(android.$("#update-download-latest").hidden, false);
-    assert.equal(android.$("#update-download-latest").hidden, false);
     android.$("#update-download-latest").click();
-    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v2.1.0/CAVEQIS-2.1.0-android-arm64-v8a.apk");
+    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v2.8.0/CAVEQIS-2.8.0-android-arm64-v8a.apk");
   } finally {android.close();}
 });
 
@@ -1176,9 +1181,17 @@ test("v2.0.0 UX: Ans chaining, live preview, matrix grid mode, steps panel, slid
     rowInput.value = "y = a*x";
     rowInput.dispatchEvent(new app.window.Event("input", { bubbles: true }));
     const speedBtn = app.$('[data-slider-speed="a"]');
+    const incBtn = app.$('[data-parameter="a"] [data-slider-speed-step="1"]');
+    const decBtn = app.$('[data-parameter="a"] [data-slider-speed-step="-1"]');
     assert.equal(speedBtn.textContent, "1×");
-    speedBtn.click();
+    incBtn.click();
+    assert.equal(speedBtn.textContent, "1.5×");
+    incBtn.click();
     assert.equal(speedBtn.textContent, "2×");
+    decBtn.click();
+    assert.equal(speedBtn.textContent, "1.5×");
+    speedBtn.click();
+    assert.equal(speedBtn.textContent, "1×");
     const modeBtn = app.$('[data-slider-mode="a"]');
     assert.equal(modeBtn.textContent, "⇄");
     modeBtn.click();
@@ -1199,4 +1212,220 @@ test("v2.0.0 UX: Ans chaining, live preview, matrix grid mode, steps panel, slid
     assert.equal(pad.classList.contains("is-collapsed"), true);
     assert.equal(collapseBtn.getAttribute("aria-expanded"), "false");
   } finally { mobile.close(); }
+});
+
+test("v2.7.0: desktop hides system keyboard, % after ), determinant preview fix, no matrix preview, 3-stage backspace, graph inequalities, 16-gear speed, custom table, 3D graph, and Geometry", async () => {
+  // 1. Desktop hides system keyboard completely (even in Electron Windows/Linux/macOS)
+  const desk = workspace({ desktop: true, userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/45.4.1" });
+  try {
+    assert.equal(desk.$('[data-system-keyboard="expression"]'), null);
+    assert.equal(desk.$("#graph-system-keyboard").hidden, true);
+    // % key directly follows ) on Calculation keypad; < > ≤ ≥ are NOT on Calculation keypad
+    const keys = [...desk.window.document.querySelectorAll('[data-for="expression"] .keypad button')].map(b => b.dataset.insert);
+    assert.equal(keys[keys.indexOf(")") + 1], "%");
+    assert.equal(keys.includes("<"), false);
+    assert.equal(keys.includes("≤"), false);
+
+    // 3-stage backspace: short tap deletes 1 char, long-press >= 1s clears entire input
+    const exprEl = desk.$("#expression");
+    exprEl.value = "1234567890";
+    exprEl.setSelectionRange(10, 10);
+    const bsBtn = desk.$('[data-for="expression"] [data-edit="backspace"]');
+    bsBtn.click();
+    assert.equal(exprEl.value, "123456789");
+    bsBtn.dispatchEvent(new desk.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 9, isPrimary: true }));
+    await new Promise(r => setTimeout(r, 1100));
+    bsBtn.dispatchEvent(new desk.window.PointerEvent("pointerup", { bubbles: true, pointerId: 9 }));
+    assert.equal(exprEl.value, "");
+
+    // 2. Textbook-grade formula preview for definite integral, summation, determinant (both rows & det([a,2],[3,4])), and NO preview for Matrix or Matrix Equation
+    desk.chooseType("integral");
+    desk.change("definite");
+    desk.$("#expression").value = "x^2";
+    desk.$("#lower").value = "0";
+    desk.$("#upper").value = "1";
+    desk.$("#upper").dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(desk.$("#expression-preview").hidden, false);
+    assert.match(desk.$("#expression-preview .live-preview-math").textContent, /\\int_\{0\}\^\{1\} x\^\{2\}\\,dx/);
+
+    desk.chooseType("series");
+    desk.change("summation");
+    desk.$("#expression").value = "1/n^2";
+    desk.$("#lower").value = "1";
+    desk.$("#upper").value = "oo";
+    desk.$("#upper").dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.match(desk.$("#expression-preview .live-preview-math").textContent, /\\sum_\{n=1\}\^\{\\infty\} \\frac\{1\}\{n\^\{2\}\}/);
+
+    desk.chooseType("determinant");
+    desk.$("#matrixA").value = "det([a,2],[3,4])";
+    desk.$("#matrixA").dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(desk.$("#size-A").textContent, "2 × 2");
+    assert.match(desk.$("#expression-preview .live-preview-math").textContent, /\\begin\{vmatrix\} a & 2 \\\\ 3 & 4 \\end\{vmatrix\}/);
+
+    // Matrix category & Matrix equation MUST NOT show formula preview
+    desk.chooseType("matrix");
+    assert.equal(desk.$("#expression-preview"), null);
+    desk.$('[data-category="equations"]').click();
+    desk.change("equation_matrix");
+    assert.equal(desk.$("#expression-preview"), null);
+
+    // 3. Graphing: % after ), < > ≤ ≥ directly after !, 16-gear speed stepper, custom multi-function table, and 3D + 3D inequalities
+    desk.$('[data-category="graph"]').click();
+    const gKeys = [...desk.window.document.querySelectorAll("#graph-key-grid button")].map(b => b.dataset.graphKey);
+    assert.equal(gKeys[gKeys.indexOf(")") + 1], "%");
+    const bangIdx = gKeys.indexOf("!");
+    assert.deepEqual(gKeys.slice(bangIdx + 1, bangIdx + 5), ["<", ">", "≤", "≥"]);
+
+    // Interactive table: add row, edit x to "100 / 50%" and "5", auto-computes both y = x^2 - 2 and y = x + 1
+    const initialRows = desk.window.document.querySelectorAll("#graph-table-body tr").length;
+    desk.$("#graph-table-add").click();
+    assert.equal(desk.window.document.querySelectorAll("#graph-table-body tr").length, initialRows + 1);
+    const lastInput = [...desk.window.document.querySelectorAll("#graph-table-body .graph-table-input")].at(-1);
+    lastInput.value = "100 / 50%";
+    lastInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    let lastOutputs = [...desk.window.document.querySelectorAll("#graph-table-body tr")].at(-1).querySelectorAll(".table-output-cell");
+    assert.equal(lastOutputs[1].textContent, "201");
+    lastInput.value = "5";
+    lastInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    lastOutputs = [...desk.window.document.querySelectorAll("#graph-table-body tr")].at(-1).querySelectorAll(".table-output-cell");
+    assert.equal(lastOutputs[0].textContent, "23");
+    assert.equal(lastOutputs[1].textContent, "6");
+
+    // 16-gear slider speed stepper bounds (0.05x to 20x)
+    const formulaInput = desk.$("#graph-rows .graph-formula");
+    formulaInput.value = "y = a*x";
+    formulaInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    const dec = desk.$('[data-parameter="a"] [data-slider-speed-step="-1"]');
+    const inc = desk.$('[data-parameter="a"] [data-slider-speed-step="1"]');
+    const readout = desk.$('[data-slider-speed="a"]');
+    for (let i = 0; i < 10; i++) dec.click();
+    assert.equal(readout.textContent, "0.05×");
+    assert.equal(dec.disabled, true);
+    for (let i = 0; i < 20; i++) inc.click();
+    assert.equal(readout.textContent, "20×");
+    assert.equal(inc.disabled, true);
+
+    // Extend to 3D mode & compile 3D surface and 3D inequalities without errors
+    desk.$("#graph-mode-3d").click();
+    assert.equal(desk.$("#graph-mode-3d").getAttribute("aria-pressed"), "true");
+    assert.equal(desk.$("#graph-3d-controls").hidden, false);
+    const f3d = desk.$("#graph-rows .graph-formula");
+    f3d.value = "z = x^2 + y^2";
+    f3d.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(f3d.getAttribute("aria-invalid"), "false");
+    assert.ok(desk.$('#graph-table-body input[data-table-col="y"]'));
+    for (const ineqExpr of ["z <= x^2 + y^2", "-1.5 <= z <= sin(x)", "x^2 + y^2 + z^2 < 9", "y > x^2"]) {
+      f3d.value = ineqExpr;
+      f3d.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+      assert.equal(f3d.getAttribute("aria-invalid"), "false", `Expected valid 3D inequality: ${ineqExpr}`);
+    }
+
+    // 4. Standalone Geometry workspace below Graphing
+    desk.$('[data-category="geometry"]').click();
+    assert.equal(desk.$("#geometry-panel").hidden, false);
+    assert.equal(desk.$("#page-title").textContent, "Geometry");
+    assert.ok(desk.window.document.querySelectorAll("#geo-toolbar [data-geo-tool]").length >= 18);
+    assert.ok(Number(desk.$("#geo-object-count").textContent) >= 5);
+    const exSel = desk.$("#geo-example-select");
+    exSel.value = "transforms";
+    exSel.dispatchEvent(new desk.window.Event("change", { bubbles: true }));
+    assert.equal(desk.$("#geo-undo").disabled, false);
+    desk.$("#geo-undo").click();
+    assert.equal(desk.$("#geo-redo").disabled, false);
+  } finally { desk.close(); }
+
+  // Mobile DOES keep system keyboard button visible
+  const mobile = workspace({ android: true });
+  try {
+    assert.ok(mobile.$('[data-system-keyboard="expression"]'));
+    assert.equal(mobile.$("#graph-system-keyboard").hidden, false);
+  } finally { mobile.close(); }
+});
+
+test("v2.7.0 parity polish: visual formula mode, desktop keypad collapse, pinpoint errors, 2D styling/lists/table fit, geometry constraints & algebra", async () => {
+  const desk = workspace({
+    desktop: true,
+    userAgent: "Mozilla/5.0 (Windows NT 10.0) Electron/45.4.1",
+    calculate: () => ({
+      ok: false,
+      error: "Mismatched bracket ')' at column 6: pair (), [], and {} in order.",
+      error_detail: { column: 6, token: ")", source: "sin(x))" },
+    }),
+  });
+  try {
+    // 1. Desktop collapsible keypad with persisted localStorage state
+    const collapseBtn = desk.$('[data-keypad-collapse="expression"]');
+    assert.ok(collapseBtn);
+    assert.equal(collapseBtn.getAttribute("aria-expanded"), "true");
+    collapseBtn.click();
+    assert.equal(collapseBtn.getAttribute("aria-expanded"), "false");
+    assert.ok(desk.$('[data-for="expression"]').classList.contains("is-collapsed"));
+    assert.equal(JSON.parse(desk.window.localStorage.getItem("caveqis-desktop-keypad-collapsed")), true);
+    collapseBtn.click();
+    assert.equal(JSON.parse(desk.window.localStorage.getItem("caveqis-desktop-keypad-collapsed")), false);
+
+    // 2. Dual-mode Visual Formula editor with clickable slots (and no redundant template strip or MCP live toggle)
+    assert.equal(desk.$("#mcp-live-control"), null);
+    desk.$("#toggle-visual-formula").click();
+    assert.ok(desk.$("#expression-visual-stage"));
+    assert.equal(desk.$(".visual-template-strip"), null);
+    desk.$("#expression").value = "(□)/(□)";
+    desk.$("#expression").dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.ok(desk.window.document.querySelectorAll(".visual-slot-chip").length >= 2);
+
+    // 3. Pinpoint syntax error caret box in Calculation UI
+    desk.$("#expression").value = "sin(x))";
+    desk.$("#calculate-button").click();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const caretBox = desk.$(".error-caret-box");
+    assert.ok(caretBox);
+    assert.equal(caretBox.dataset.jumpErrorCol, "6");
+
+    // 4. 2D Graphing: style popover, list curve families a=[1...4], draggable point (a,b), pinpoint row error, table fit
+    desk.$('[data-category="graph"]').click();
+    const styleBtn = desk.$('[data-graph-action="style"]');
+    assert.ok(styleBtn);
+    styleBtn.click();
+    assert.ok(desk.$(".graph-style-popover"));
+    desk.$('[data-style-line="dashed"]').click();
+    desk.$('[data-style-color="#ef4444"]').click();
+    const firstInput = desk.$("#graph-rows .graph-formula");
+    firstInput.value = "k = [1...4]";
+    firstInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(firstInput.getAttribute("aria-invalid"), "false");
+    const rows = [...desk.window.document.querySelectorAll("#graph-rows .graph-formula")];
+    rows[1].value = "y = k*x";
+    rows[1].dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(rows[1].getAttribute("aria-invalid"), "false");
+    // Pinpoint error column on bad graph row
+    desk.$("#graph-add").click();
+    const thirdInput = [...desk.window.document.querySelectorAll("#graph-rows .graph-formula")].at(-1);
+    thirdInput.value = "y = sin(x + )";
+    thirdInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    assert.equal(thirdInput.getAttribute("aria-invalid"), "true");
+    assert.ok(desk.$(".graph-error-jump"));
+    // Fix row 3 to a linear function and run Table Linear Fit
+    thirdInput.value = "y = 2*x + 1";
+    thirdInput.dispatchEvent(new desk.window.Event("input", { bubbles: true }));
+    const beforeCount = desk.window.document.querySelectorAll("#graph-rows .graph-row").length;
+    desk.$("#graph-table-fit-linear").click();
+    assert.equal(desk.window.document.querySelectorAll("#graph-rows .graph-row").length, beforeCount + 1);
+    assert.equal(desk.$("#graph-table-plot").checked, true);
+
+    // 5. Geometry: point_on glider, arc, tangent, per-object style bar, sliders & algebraic expr_point
+    desk.$('[data-category="geometry"]').click();
+    assert.ok(desk.$('[data-geo-tool="point_on"]'));
+    assert.ok(desk.$('[data-geo-tool="arc"]'));
+    assert.ok(desk.$('[data-geo-tool="tangent"]'));
+    const exSel = desk.$("#geo-example-select");
+    exSel.value = "tangent_glider";
+    exSel.dispatchEvent(new desk.window.Event("change", { bubbles: true }));
+    assert.ok(desk.window.document.querySelectorAll("#geo-slider-list .geo-slider-row").length >= 1);
+    desk.$('[data-geo-action="style"]').click();
+    assert.ok(desk.$(".geo-obj-style-bar"));
+    desk.$("#geo-add-slider").click();
+    assert.ok(desk.window.document.querySelectorAll("#geo-slider-list .geo-slider-row").length >= 2);
+    desk.$("#geo-add-expr-pt").click();
+    assert.ok(Number(desk.$("#geo-object-count").textContent) >= 9);
+  } finally { desk.close(); }
 });

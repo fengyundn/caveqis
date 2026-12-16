@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "2.7.0";
 const REPO_URL = "https://github.com/fengyundn/caveqis";
 const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
 const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
@@ -136,6 +136,8 @@ history = trimHistory(history.map(migrateEntry).filter(entry => entry && Object.
 let latestResult = null;
 let lastAnswerText = String(storage.get("caveqis-last-ans", "") || "");
 const matrixGridMode = { A: false, B: false };
+let desktopKeypadCollapsed = Boolean(storage.get("caveqis-desktop-keypad-collapsed", false));
+let visualFormulaMode = Boolean(storage.get("caveqis-visual-formula-mode", false));
 let busy = false;
 let revision = 0;
 let toastTimer;
@@ -164,58 +166,35 @@ function select(name,label,values,value) {
   return `<div class="field"><label class="field-label" for="${name}">${tr(label)}</label><select id="${name}" name="${name}">${values.map(([key,text])=>`<option value="${key}" ${key===value ? "selected" : ""}>${tr(text)}</option>`).join("")}</select></div>`;
 }
 function expressionToPreviewLatex(raw) {
-  const cleaned = String(raw || "").trim();
-  if (!cleaned || cleaned.length > 400) return "";
-  const lines = cleaned.split(/\r?\n/).map(line => line.trim()).filter(Boolean).filter(line => !/^\s*(vars|variables|unknowns|guess|guesses|domain|digits|precision|assume|未知数|变量|初值|数域|精度|假设)\s*:/iu.test(line));
-  if (!lines.length) return "";
-  const convertOne = (src) => {
-    let s = src
-      .replace(/[×✕·⋅∗]/g, "*")
-      .replace(/[÷∕⁄]/g, "/")
-      .replace(/[−–—]/g, "-")
-      .replace(/²/g, "^2").replace(/³/g, "^3")
-      .replace(/π/g, "pi")
-      .replace(/∞/g, "oo");
-    // Handle simple sqrt(...) and root(a, n)
-    for (let i = 0; i < 4; i++) {
-      s = s.replace(/\bsqrt\s*\(([^()]+)\)/gi, (_, inner) => `\\sqrt{${inner}}`);
-      s = s.replace(/\broot\s*\(([^(),]+),([^()]+)\)/gi, (_, a, n) => `\\sqrt[${n.trim()}]{${a.trim()}}`);
-      s = s.replace(/\babs\s*\(([^()]+)\)/gi, (_, inner) => `\\left|${inner}\\right|`);
+  if (window.formulaPreview?.expressionToPreviewLatex) {
+    return window.formulaPreview.expressionToPreviewLatex(raw);
+  }
+  return String(raw || "").trim();
+}
+
+function collectPreviewData() {
+  const data = { ...drafts[category] };
+  const form = $("#calculation-form");
+  if (form) {
+    for (const [name, value] of new FormData(form)) {
+      if (name !== "calculation-type" && !name.startsWith("matrix-equation")) data[name] = value;
     }
-    // Simple fractions: a/b where a and b are simple tokens/groups
-    s = s.replace(/(?<![\\a-zA-Z0-9_])(\([^()]+\)|[a-zA-Z0-9_.]+)\s*\/\s*(\([^()]+\)|[a-zA-Z0-9_.]+)/g, (_, num, den) => {
-      const n = num.startsWith("(") && num.endsWith(")") ? num.slice(1, -1) : num;
-      const d = den.startsWith("(") && den.endsWith(")") ? den.slice(1, -1) : den;
-      return `\\frac{${n}}{${d}}`;
-    });
-    // Exponents: ^(expr) or ^token
-    s = s.replace(/\*\*/g, "^");
-    s = s.replace(/\^\(([^()]+)\)/g, "^{$1}");
-    s = s.replace(/\^([a-zA-Z0-9]+)/g, "^{$1}");
-    // Greek, constants, operators, functions
-    s = s.replace(/\boo\b/g, "\\infty")
-      .replace(/\bpi\b/gi, "\\pi ")
-      .replace(/<=/g, " \\le ").replace(/>=/g, " \\ge ").replace(/!=/g, " \\ne ")
-      .replace(/\b(sin|cos|tan|cot|sec|csc|asin|acos|atan|sinh|cosh|tanh|ln|log|exp|lim)\b/g, "\\operatorname{$1}")
-      .replace(/\bAns\b/gi, "\\mathrm{Ans}")
-      .replace(/\*/g, " \\cdot ");
-    return s;
-  };
-  return lines.slice(0, 4).map(convertOne).join(" \\\\ ");
+  }
+  if ($("#matrix-equation")) {
+    matrixEquationDraft.equation = $("#matrix-equation").value;
+  }
+  return data;
 }
 
 function updateLiveMathPreview() {
   const preview = $("#expression-preview");
-  const exprField = $("#expression");
-  if (!preview || !exprField) return;
-  const raw = exprField.value.trim();
-  if (!raw) {
-    preview.hidden = true;
-    preview.textContent = "";
-    return;
-  }
-  const latex = expressionToPreviewLatex(raw);
-  if (!latex) {
+  const data = collectPreviewData();
+  const latex = window.formulaPreview?.formToPreviewLatex
+    ? window.formulaPreview.formToPreviewLatex(category, data, matrixEquationDraft)
+    : expressionToPreviewLatex(data.expression || "");
+  updateVisualFormulaStage(latex);
+  if (!preview) return;
+  if (!latex || (visualFormulaMode && $("#expression-visual-stage"))) {
     preview.hidden = true;
     preview.textContent = "";
     return;
@@ -223,10 +202,59 @@ function updateLiveMathPreview() {
   preview.hidden = false;
   let mathEl = preview.querySelector(".live-preview-math");
   if (!mathEl) {
-    preview.innerHTML = `<span class="live-preview-tag">${escapeHTML(tr("公式预览"))}</span><span class="live-preview-math"></span>`;
+    preview.innerHTML = `<span class="live-preview-tag">${escapeHTML(tr("公式预览"))}</span><div class="live-preview-math"></div>`;
     mathEl = preview.querySelector(".live-preview-math");
   }
-  math(mathEl, latex, false);
+  math(mathEl, latex, true);
+}
+
+function findFormulaSlots(value) {
+  const slots = [];
+  const str = String(value || "");
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === "□") slots.push({ index: i, length: 1, label: `#${slots.length + 1}` });
+  }
+  return slots;
+}
+
+function jumpToFormulaSlot(field, reverse = false) {
+  if (!field) return false;
+  const slots = findFormulaSlots(field.value);
+  if (!slots.length) return false;
+  const pos = field.selectionEnd ?? 0;
+  let nextSlot;
+  if (reverse) {
+    const start = field.selectionStart ?? 0;
+    nextSlot = [...slots].reverse().find(s => s.index < start) || slots[slots.length - 1];
+  } else {
+    nextSlot = slots.find(s => s.index >= pos) || slots[0];
+  }
+  mathInput.focusVirtualInput(field);
+  field.setSelectionRange(nextSlot.index, nextSlot.index + nextSlot.length);
+  return true;
+}
+
+function updateVisualFormulaStage(latex) {
+  const stage = $("#expression-visual-stage");
+  if (!stage) return;
+  const expr = $("#expression");
+  const mathBox = stage.querySelector(".visual-formula-render");
+  const slotsBox = stage.querySelector(".visual-formula-slots");
+  if (mathBox) {
+    if (latex) math(mathBox, latex, true);
+    else mathBox.innerHTML = `<span class="visual-formula-placeholder">${escapeHTML(tr("输入表达式，实时排版预览"))}</span>`;
+  }
+  if (slotsBox && expr) {
+    const slots = findFormulaSlots(expr.value);
+    if (!slots.length) {
+      slotsBox.hidden = true;
+      slotsBox.innerHTML = "";
+    } else {
+      slotsBox.hidden = false;
+      slotsBox.innerHTML = `<span class="visual-slot-hint">${escapeHTML(tr("空槽位 (Tab 跳转)"))}:</span>` +
+        slots.map((slot, idx) => `<button type="button" class="small-chip visual-slot-chip" data-select-slot="${slot.index}" data-slot-target="expression">□ ${idx + 1}</button>`).join("");
+    }
+  }
 }
 
 function parseMatrixText(raw) {
@@ -276,14 +304,21 @@ function syncMatrixTextareaFromGrid(letter) {
   for (const el of cells) rows[Number(el.dataset.r)][Number(el.dataset.c)] = el.value.trim() || "0";
   textarea.value = rows.map(r => r.join(", ")).join("\n");
   updateMatrixSizes();
+  updateLiveMathPreview();
 }
 
 function expression(d, label, example) {
   const angle = category === "calculate" ? `<span class="angle-switch" aria-label="${tr("三角函数角度单位")}">${["rad","deg"].map(unit=>`<button type="button" data-angle="${unit}" class="${d.angle===unit ? "active" : ""}" aria-pressed="${d.angle===unit}">${unit.toUpperCase()}</button>`).join("")}</span>` : "";
-  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div><textarea id="expression" name="expression" class="expression-input" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : 3}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea><div class="live-math-preview" id="expression-preview" aria-live="off" hidden></div></div>`;
+  const visualBar = visualFormulaMode
+    ? `<div id="expression-visual-stage" class="visual-formula-stage">
+        <div class="visual-formula-render" title="${escapeHTML(tr("点击定位到公式输入"))}"></div>
+        <div class="visual-formula-slots" hidden></div>
+      </div>`
+    : "";
+  return `<div class="field"><div class="field-label"><label id="expression-label" for="expression">${tr(label)}</label><span class="formula-heading-actions">${angle}<button type="button" class="text-button visual-mode-toggle${visualFormulaMode ? " active" : ""}" id="toggle-visual-formula" aria-pressed="${visualFormulaMode}">${tr(visualFormulaMode ? "源码模式" : "可视公式")}</button><button type="button" class="text-button" data-formula-builder="expression">${tr("插入公式模板")}</button></span></div>${visualBar}<textarea id="expression" name="expression" class="expression-input${visualFormulaMode ? " is-visual-companion" : ""}" placeholder="${escapeHTML(example)}" rows="${category === "equations" ? 5 : (visualFormulaMode ? 2 : 3)}" spellcheck="false" autocomplete="off">${escapeHTML(d.expression)}</textarea></div>`;
 }
 function keypad(target, kind="math", compact=false) {
-  const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"],["Ans","Ans"]];
+  const common = [["+","+"],["−","-"],["×","*"],["÷","/"],["=","="],["(","("],[")",")"],["%","%"],["x²","^2"],["xʸ","^"],["√","sqrt()"],["|x|","abs()"],["π","pi"],["e","e"],["exp","exp()"],["ln","ln()"],["logₐ","log(,2)"],["sin","sin()"],["cos","cos()"],["tan","tan()"],["∞","oo"],["I","I"],["x","x"],["y","y"],["z","z"],["Ans","Ans"]];
   const extra = [["ⁿ√","root(,3)"],["[","["],["]","]"],["{","{"],["}","}"],["asin","asin()"],["acos","acos()"],["atan","atan()"],["atan2","atan2(,1)"],["sinh","sinh()"],["cosh","cosh()"],["tanh","tanh()"],["sec","sec()"],["csc","csc()"],["cot","cot()"],["asinh","asinh()"],["acosh","acosh()"],["atanh","atanh()"],["n!","factorial()"],["log₁₀","log10()"],["gamma","gamma()"],["erf","erf()"],["floor","floor()"],["ceil","ceil()"],["conj","conjugate()"],["sign","sign()"],["re","re()"],["im","im()"]];
   const names = ["x","y","z","a","b","c","u","v","w","α","β","θ"].map(letter=>[letter,letter]);
   if (category==="equations") extra.push(["at","at(,x,0)"],["f(x)","f()"],["y(x)","y()"]);
@@ -295,16 +330,19 @@ function keypad(target, kind="math", compact=false) {
   const compactDigits = ["1","2","3","4","5","6","7","8","9","0","."].map(v=>[v,v]);
   let visible = kind === "integer" ? digits : kind === "symbol" || kind === "variables" ? names : common;
   let more = kind === "math" ? extra : [];
-  if (compact && kind === "math") { visible = common.slice(0,7); more = [...common.slice(7),...extra]; }
+  if (compact && kind === "math") { visible = common.slice(0,8); more = [...common.slice(8),...extra]; }
   const fieldLabel = document.querySelector(`label[for="${target}"]`).textContent.trim();
   const backspace = `<button type="button" data-edit="backspace" data-target="${target}" aria-label="${tr("退格")}">⌫</button>`;
   const options = kind === "math" ? `<details class="more-math"><summary>${tr("更多函数与符号")}</summary><div class="keypad">${buttons(more)}</div></details>` : "";
-  const hasOperators = target === "expression" || category === "determinant" && ["matrixA","matrixB"].includes(target);
+  const hasOperators = target === "expression";
   const mobileDigits = kind === "math" ? `<div class="mobile-digit-strip" role="group" aria-label="${tr("数字键盘")}">${buttons(compactDigits)}</div>` : "";
-  const sysKbdBtn = mathInput.isMobileKeypadMode(document)
+  const isMobile = mathInput.isMobileKeypadMode(document);
+  const startCollapsed = !isMobile && kind === "math" && desktopKeypadCollapsed;
+  const collapseLabel = tr(startCollapsed ? "展开键盘" : "隐藏键盘");
+  const kbdBar = isMobile
     ? `<div class="mobile-kbd-bar"><button type="button" class="mobile-kbd-toggle" data-system-keyboard="${target}" aria-pressed="false" title="${tr("切换系统键盘")}"><span aria-hidden="true">⌨</span><span>${tr("系统键盘")}</span></button><button type="button" class="mobile-kbd-toggle mobile-kbd-collapse" data-keypad-collapse="${target}" aria-expanded="true" title="${tr("隐藏键盘")}"><span aria-hidden="true">▾</span><span>${tr("隐藏键盘")}</span></button></div>`
-    : "";
-  return `<div class="math-keypad" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${sysKbdBtn}<div class="math-keypad-body">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div></div>`;
+    : (kind === "math" ? `<div class="desktop-kbd-bar"><button type="button" class="desktop-kbd-collapse" data-keypad-collapse="${target}" aria-expanded="${!startCollapsed}" title="${escapeHTML(collapseLabel)}"><span aria-hidden="true">${startCollapsed ? "▸" : "▾"}</span><span>${escapeHTML(collapseLabel)}</span></button></div>` : "");
+  return `<div class="math-keypad${startCollapsed ? " is-collapsed" : ""}" data-for="${target}" role="group" aria-label="${escapeHTML(fieldLabel)} ${tr("输入按钮")}">${kbdBar}<div class="math-keypad-body">${hasOperators ? operatorButtons(target) : ""}${mobileDigits}<div class="keypad">${buttons(visible)}</div><div class="keypad-structure">${kind === "math" ? buttons(structure) : ""}${backspace}</div>${options}</div></div>`;
 }
 function operatorTemplates() {
   const d=drafts[category];
@@ -316,7 +354,6 @@ function operatorTemplates() {
     derivative:[["d/dx",`diff(,${variable})`,"一阶导数"],["∂",`∂(,${variable})`,"偏导数"],["∂²",`∂(,${variable},2)`,"二阶偏导数"],["df","totaldiff(,x,y)","全微分"]],
     analysis:[["lim",`lim(,${variable},${d.point || "0"})`,"极限"]],
     series:[["∑",`∑(,${index},${d.lower || "1"},${d.upper || "10"})`,"有限级数求和"],["∑∞",`∑(,${index},${d.lower || "1"},oo)`,"无穷级数求和"],["Tₙ",`series(,${variable},${d.point || "0"},${d.order || "6"})`,"级数展开"]],
-    determinant:[["det","det([□,2],[3,4])","行列式"]],
   };
   if (category === "equations") {
     return [
@@ -325,7 +362,7 @@ function operatorTemplates() {
       ...presets.analysis,
       ...presets.series.filter(([label]) => label !== "Tₙ"),
       ["Tₙ", "trunc(,x,0,6)", "截断级数"],
-      ...presets.determinant,
+      ["det", "det([□,2],[3,4])", "行列式"],
     ];
   }
   return presets[category] || [];
@@ -503,6 +540,9 @@ function renderFields() {
       }
     }
   }
+  if (category !== "matrix" && !matrixEquation) {
+    html += `<div class="live-math-preview" id="expression-preview" aria-live="off" hidden></div>`;
+  }
   $("#tool-fields").innerHTML = html;
   const science = category === "calculate";
   $("#input-card-heading").hidden = science;
@@ -524,10 +564,18 @@ function updateMatrixSizes() {
     const input = $("#matrix"+letter), label = $("#size-"+letter);
     if (!input || !label) continue;
     let text = input.value.normalize("NFKC").replace(/[【〔]/g,"[").replace(/[】〕]/g,"]").replaceAll("、",",").trim();
-    if (text.startsWith("[[")) text = text.slice(2,-2).replace(/\]\s*,\s*\[/g,"\n");
-    else if (text.startsWith("[") && text.endsWith("]")) text = text.slice(1,-1);
+    const detMatch = /^(?:det|行列式)\s*\(([\s\S]*)\)$/iu.exec(text);
+    if (detMatch) {
+      text = detMatch[1].trim().replace(/\]\s*,\s*\[/g, "\n");
+      if (text.startsWith("[") && text.endsWith("]")) text = text.slice(1, -1);
+    } else if (text.startsWith("[[")) {
+      text = text.slice(2,-2).replace(/\]\s*,\s*\[/g,"\n");
+    } else if (text.startsWith("[") && text.endsWith("]")) {
+      text = text.slice(1,-1);
+    }
     const rows = text.split(/[;；\n]+/).filter(r=>r.trim());
-    const cols = rows[0]?.replace(/\([^()]*\)/g,"fn").trim().split(/[,，\t]+|\s+/).filter(Boolean).length || 0;
+    const firstRow = (rows[0] || "").replace(/^\[|\]$/g, "").replace(/\([^()]*\)/g,"fn").trim();
+    const cols = firstRow.split(/[,，\t]+|\s+/).filter(Boolean).length || 0;
     label.textContent = rows.length + " × " + cols;
   }
 }
@@ -580,6 +628,7 @@ function renderHeading() {
 function switchCategory(next, save=true) {
   if (!Object.hasOwn(tools,next)) return;
   if (typeof stopAllGraphSliderAnimations === "function") stopAllGraphSliderAnimations(true);
+  if (typeof stopGraph3DAutoRotate === "function") stopGraph3DAutoRotate();
   if (save && !utilityPage) collect();
   utilityPage = null;
   category = next;
@@ -598,6 +647,7 @@ function navigate(next, save=true) {
     return;
   }
   if (next !== "graph" && typeof stopAllGraphSliderAnimations === "function") stopAllGraphSliderAnimations(true);
+  if (next !== "graph" && typeof stopGraph3DAutoRotate === "function") stopGraph3DAutoRotate();
   if (save && !utilityPage) collect();
   utilityPage = next;
   revision++;
@@ -647,7 +697,19 @@ function renderResult(result) {
     storage.set("caveqis-last-ans", lastAnswerText);
   }
   if (!result.ok) {
-    $("#result-content").innerHTML = `<div class="result-error"><strong>${tr("暂时无法完成这次计算")}</strong><br>${escapeHTML(resultText(result.error,"error"))}</div>`;
+    let caretHtml = "";
+    const detail = result.error_detail;
+    if (detail && Number.isInteger(detail.column) && detail.column >= 1) {
+      const src = String(detail.source || $("#expression")?.value || "");
+      const idx = Math.min(Math.max(0, detail.column - 1), Math.max(0, src.length));
+      const before = src.slice(Math.max(0, idx - 24), idx);
+      const badChar = src.slice(idx, idx + Math.max(1, (detail.token || "").length));
+      const after = src.slice(idx + badChar.length, idx + badChar.length + 24);
+      const pad = " ".repeat(before.length);
+      const colLabel = language === "zh" ? `第 ${detail.column} 列` : `col ${detail.column}`;
+      caretHtml = `<button type="button" class="error-caret-box mono" data-jump-error-col="${detail.column}" title="${escapeHTML(tr("点击定位到出错位置"))}"><span class="error-caret-line">${escapeHTML(before)}<mark>${escapeHTML(badChar || " ")}</mark>${escapeHTML(after)}</span><span class="error-caret-ptr">${escapeHTML(pad)}^ ${escapeHTML(colLabel)}</span></button>`;
+    }
+    $("#result-content").innerHTML = `<div class="result-error"><strong>${tr("暂时无法完成这次计算")}</strong><br>${escapeHTML(resultText(result.error,"error"))}${caretHtml}</div>`;
     return;
   }
   const notes = [...new Set((result.notes || []).map(note => resultText(note,"note")))];
@@ -774,7 +836,6 @@ async function calculate(event) {
 $("#calculation-form").addEventListener("submit",calculate);
 $("#calculation-form").addEventListener("input",event=>{
   if (event.target.id === "precision") validateDecimalPlaces();
-  if (event.target.id === "expression") updateLiveMathPreview();
   if (event.target.classList?.contains("matrix-grid-cell")) {
     const grid = event.target.closest(".matrix-grid-cells");
     if (grid) syncMatrixTextareaFromGrid(grid.dataset.gridLetter);
@@ -786,6 +847,7 @@ $("#calculation-form").addEventListener("input",event=>{
     revision++;
     resetResult();
   } else if (["matrixA","matrixB"].includes(event.target.name)) updateMatrixSizes();
+  updateLiveMathPreview();
 });
 $("#calculation-form").addEventListener("change",event=>{
   if (event.target.id === "matrix-equation-unknown") {
@@ -807,6 +869,7 @@ $("#calculation-form").addEventListener("change",event=>{
     }
     revision++; renderFields(); renderSupport(); resetResult();
   }
+  updateLiveMathPreview();
 });
 document.addEventListener("click",event=>{
   if (window.matchMedia("(max-width:680px)").matches && !event.target.closest("#sidebar,#mobile-menu")) closeNavigation();
@@ -817,6 +880,42 @@ document.addEventListener("click",event=>{
   }
   const angleButton = event.target.closest("[data-angle]");
   if (angleButton) { collect(); drafts[category].angle=angleButton.dataset.angle; renderFields(); }
+  const visualToggle = event.target.closest("#toggle-visual-formula");
+  if (visualToggle) {
+    collect();
+    visualFormulaMode = !visualFormulaMode;
+    storage.set("caveqis-visual-formula-mode", visualFormulaMode);
+    renderFields();
+    const expr = $("#expression");
+    if (expr) mathInput.focusVirtualInput(expr);
+    return;
+  }
+  const slotBtn = event.target.closest("[data-select-slot]");
+  if (slotBtn) {
+    const field = document.getElementById(slotBtn.dataset.slotTarget || "expression");
+    const idx = Number(slotBtn.dataset.selectSlot);
+    if (field && Number.isInteger(idx) && idx >= 0) {
+      mathInput.focusVirtualInput(field);
+      field.setSelectionRange(idx, Math.min(field.value.length, idx + 1));
+    }
+    return;
+  }
+  const jumpErr = event.target.closest("[data-jump-error-col]");
+  if (jumpErr) {
+    const col = Number(jumpErr.dataset.jumpErrorCol);
+    const field = $("#expression") || $("#matrixA");
+    if (field && Number.isInteger(col) && col >= 1) {
+      const idx = Math.max(0, Math.min(field.value.length, col - 1));
+      field.focus();
+      field.setSelectionRange(idx, Math.min(field.value.length, idx + 1));
+    }
+    return;
+  }
+  if (event.target.closest(".visual-formula-render")) {
+    const field = $("#expression");
+    if (field && !jumpToFormulaSlot(field, false)) mathInput.focusVirtualInput(field);
+    return;
+  }
   const collapseBtn = event.target.closest("[data-keypad-collapse]");
   if (collapseBtn) {
     const pad = collapseBtn.closest(".math-keypad");
@@ -828,6 +927,22 @@ document.addEventListener("click",event=>{
       const spans = collapseBtn.querySelectorAll("span");
       if (spans[0]) spans[0].textContent = collapsed ? "▸" : "▾";
       if (spans[1]) spans[1].textContent = label;
+      if (!mathInput.isMobileKeypadMode(document)) {
+        desktopKeypadCollapsed = collapsed;
+        storage.set("caveqis-desktop-keypad-collapsed", collapsed);
+        for (const other of $$(".math-keypad")) {
+          if (other === pad) continue;
+          other.classList.toggle("is-collapsed", collapsed);
+          const btn = other.querySelector("[data-keypad-collapse]");
+          if (btn) {
+            btn.setAttribute("aria-expanded", String(!collapsed));
+            btn.title = label;
+            const s = btn.querySelectorAll("span");
+            if (s[0]) s[0].textContent = collapsed ? "▸" : "▾";
+            if (s[1]) s[1].textContent = label;
+          }
+        }
+      }
     }
     return;
   }
@@ -920,10 +1035,12 @@ document.addEventListener("click",event=>{
     target.value = Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>identity ? Number(r===c) : r*n+c+1).join(", ")).join("\n");
     updateMatrixSizes();
     renderMatrixGrid(letter);
+    updateLiveMathPreview();
   }
   if (event.target.closest("#swap-matrices")) {
     const a=$("#matrixA"),b=$("#matrixB"),previous=a.value; a.value=b.value; b.value=previous; updateMatrixSizes();
     renderMatrixGrid("A"); renderMatrixGrid("B");
+    updateLiveMathPreview();
   }
   const pinButton = event.target.closest("[data-history-pin]");
   if (pinButton) {
@@ -961,6 +1078,17 @@ document.addEventListener("click",event=>{
     switchCategory(entry.category,false);
     renderResult(entry.result); toast("已恢复输入与计算结果");
   }
+});
+document.addEventListener("caveqis-clear-input", event => {
+  const button = event.detail?.button || event.target?.closest?.("[data-edit='backspace']");
+  if (!button || !button.dataset?.target) return;
+  const target = document.getElementById(button.dataset.target);
+  if (!target) return;
+  mathInput.deactivateSystemKeyboard(target, target.id);
+  target.value = "";
+  mathInput.focusVirtualInput(target);
+  target.setSelectionRange(0, 0);
+  target.dispatchEvent(new Event("input", { bubbles: true }));
 });
 document.addEventListener("focusout", event => {
   const field = event.target;
@@ -1055,6 +1183,15 @@ $("#copy-result").addEventListener("click",async()=>{
 });
 $("#send-result-graph").addEventListener("click",()=>sendResultToGraph(latestResult));
 document.addEventListener("keydown",event=>{
+  if (event.key==="Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const active = document.activeElement;
+    if (active && (active.id === "expression" || active.classList?.contains("graph-formula")) && active.value.includes("□")) {
+      if (jumpToFormulaSlot(active, event.shiftKey)) {
+        event.preventDefault();
+        return;
+      }
+    }
+  }
   if ((event.ctrlKey||event.metaKey)&&event.key==="Enter"&&!$("#help-dialog").open&&!utilityPage) {event.preventDefault();calculate();}
   if (event.key==="Escape") closeNavigation();
 });
@@ -1646,6 +1783,7 @@ function applyTheme() {
   if (themeMeta) themeMeta.setAttribute("content", dark ? "#121622" : "#e7eeff");
   window.CaveqisPlatform?.setTheme?.(dark);
   if (utilityPage==="graph") { updateGraphSwatches(); scheduleGraphDraw(); }
+  if (utilityPage==="geometry" && typeof drawGeometry === "function") drawGeometry();
 }
 $("#theme-select").addEventListener("change", event => {
   storage.set("shuyan-theme",event.target.value);
@@ -1670,8 +1808,11 @@ function syncDesktopWindowOptions() {
 function renderPlatformHints() {
   const isIOS = document.documentElement.classList.contains("ios-app");
   const isMobile = document.documentElement.classList.contains("mobile-app");
+  const mobileKbd = mathInput.isMobileKeypadMode(document);
   const keyboardHint = $(".submit-row .keyboard-hint");
   if (keyboardHint) keyboardHint.hidden = isMobile;
+  const graphSysKbd = $("#graph-system-keyboard");
+  if (graphSysKbd) graphSysKbd.hidden = !mobileKbd;
   const iosGuideButton = $("#about-ios-guide");
   if (iosGuideButton) iosGuideButton.hidden = !isIOS;
   const iosGuidePanel = $("#ios-guide-panel");
@@ -1766,18 +1907,20 @@ const initialReduceTransparency = savedTransparency === null
   : Boolean(savedTransparency);
 applyTransparencyPreference(initialReduceTransparency);
 applyTheme();
+if (/\bLinux\b.*\bElectron\//.test(navigator.userAgent)) {
+  document.documentElement.classList.add("linux-app", "desktop-app");
+} else if (/\bMacintosh\b.*\bElectron\//.test(navigator.userAgent)) {
+  document.documentElement.classList.add("mac-app", "desktop-app");
+} else if (/\bWindows\b.*\bElectron\//.test(navigator.userAgent)) {
+  document.documentElement.classList.add("win-app", "desktop-app");
+} else if (window.CaveqisDesktop) {
+  document.documentElement.classList.add("desktop-app");
+}
 language = storage.get("shuyan-language","en") === "zh" ? "zh" : "en";
 syncDesktopWindowOptions();
 localizeShell();
 renderPlatformHints();
 mathInput.installKeyPreviews(document);
-if (/\bLinux\b.*\bElectron\//.test(navigator.userAgent)) {
-  document.documentElement.classList.add("linux-app");
-} else if (/\bMacintosh\b.*\bElectron\//.test(navigator.userAgent)) {
-  document.documentElement.classList.add("mac-app");
-} else if (/\bWindows\b.*\bElectron\//.test(navigator.userAgent)) {
-  document.documentElement.classList.add("win-app");
-}
 if (!document.documentElement.classList.contains("mobile-app")) {
   $(".graph-chart-card")?.append($("#graph-parameters"));
 } else {
@@ -1790,10 +1933,137 @@ navigate(Object.hasOwn(utilityViews,initialRoute) ? initialRoute : category,fals
 renderHistory();
 renderGuide();
 renderServiceState();
+let liveBridgeTimer = null;
+let liveBridgeBusy = false;
+
+function captureLiveAppState() {
+  return {
+    version: APP_VERSION,
+    view: utilityPage || category,
+    category,
+    operation: drafts[category]?.operation || "",
+    expression: $("#expression")?.value ?? drafts[category]?.expression ?? "",
+    graphMode: typeof graphMode === "string" ? graphMode : "2d",
+    graphRows: typeof graphRows !== "undefined" && Array.isArray(graphRows) ? graphRows.map(r => r.text) : [],
+    geometryCount: typeof geoObjects !== "undefined" && Array.isArray(geoObjects) ? geoObjects.length : 0,
+    latestResult: latestResult || null,
+  };
+}
+
+async function handleLiveBridgeCommand(cmd) {
+  const action = cmd?.action;
+  const payload = cmd?.payload || {};
+  let ok = true;
+  let result = null;
+  let errMsg = null;
+  try {
+    if (action === "navigate" && typeof payload.page === "string") {
+      navigate(payload.page);
+      toast("已通过 MCP 切换页面");
+    } else if (action === "plot_graph" && payload.document) {
+      navigate("graph");
+      const parsed = graphStateFrom(payload.document, false);
+      if (parsed) {
+        if (payload.replace === false && typeof graphSnapshot === "function") {
+          const cur = graphSnapshot();
+          parsed.rows = [...cur.rows.filter(r => r.text.trim()), ...parsed.rows].slice(0, graphRowLimit);
+        }
+        applyGraphState(parsed, true);
+        toast("已通过 MCP 绘制图表");
+      } else {
+        ok = false;
+        errMsg = "Invalid graph document";
+      }
+    } else if (action === "draw_geometry" && payload.document) {
+      navigate("geometry");
+      if (typeof applyGeometryDocument === "function") {
+        ok = applyGeometryDocument(payload.document, payload.replace !== false);
+        if (ok) toast("已通过 MCP 更新几何画板");
+      } else {
+        ok = false;
+        errMsg = "Geometry module unavailable";
+      }
+    } else if (action === "calculate" && payload.fields) {
+      const f = payload.fields;
+      const targetCat = Object.hasOwn(tools, f.category) ? f.category : "calculate";
+      switchCategory(targetCat, false);
+      const nextDraft = { ...tools[targetCat].defaults };
+      if (typeof f.operation === "string" && tools[targetCat].operations.some(([op]) => op === f.operation)) {
+        nextDraft.operation = f.operation;
+      }
+      for (const k of ["expression", "variables", "lower", "upper", "bounds", "point", "direction", "order", "matrixA", "matrixB", "scalar", "power", "angle", "assumption"]) {
+        if (f[k] !== undefined && f[k] !== null) nextDraft[k] = String(f[k]);
+      }
+      if (f.decimalPlaces !== undefined && validDecimalPlaces(String(f.decimalPlaces))) {
+        decimalPlaces = String(f.decimalPlaces);
+        storage.set("caveqis-decimal-places", decimalPlaces);
+      }
+      drafts[targetCat] = nextDraft;
+      revision++;
+      renderFields();
+      renderSupport();
+      resetResult();
+      if (payload.run !== false) {
+        await calculate();
+        result = latestResult;
+        ok = Boolean(latestResult?.ok);
+      }
+      toast("已通过 MCP 填入并计算");
+    } else if (action === "get_state") {
+      ok = true;
+    } else {
+      ok = false;
+      errMsg = "Unsupported action";
+    }
+  } catch (e) {
+    ok = false;
+    errMsg = String(e?.message || e || "Live execution failed");
+  }
+  try {
+    await platformRequest("api/live/ack", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: cmd.id, ok, state: captureLiveAppState(), result, error: errMsg }),
+    });
+  } catch { /* ignore ack failure */ }
+}
+
+async function pollLiveBridgeOnce() {
+  if (document.hidden || liveBridgeBusy) return;
+  liveBridgeBusy = true;
+  try {
+    const res = await platformRequest("api/live/poll");
+    if (!res?.ok) return;
+    const data = await res.json();
+    if (data?.ok && Array.isArray(data.commands) && data.commands.length) {
+      for (const cmd of data.commands) {
+        await handleLiveBridgeCommand(cmd);
+      }
+    }
+  } catch { /* ignore transient poll errors */ }
+  finally { liveBridgeBusy = false; }
+}
+
+function startLiveBridgePoller() {
+  if (liveBridgeTimer !== null) return;
+  pollLiveBridgeOnce();
+  liveBridgeTimer = setInterval(pollLiveBridgeOnce, 500);
+}
+
+function stopLiveBridgePoller() {
+  if (liveBridgeTimer !== null) {
+    clearInterval(liveBridgeTimer);
+    liveBridgeTimer = null;
+  }
+}
+
 platformRequest("api/health").then(r=>r.json()).then(data=>{
   if(!data.ok)throw new Error("unavailable");
   serviceState="ready";
   renderServiceState();
+  if (data.liveBridge === true) {
+    startLiveBridgePoller();
+  }
 }).catch(()=>{
   serviceState="error";
   renderServiceState();
