@@ -10,8 +10,8 @@
 .mobile-app .graph-editor > .graph-chart-card {
   order: -2;
   position: sticky;
-  top: 4px;
-  z-index: 24;
+  top: calc(74px + env(safe-area-inset-top, 0px));
+  z-index: 12;
   margin-top: 0;
   margin-bottom: 12px;
   box-shadow: var(--glass-highlight), var(--glass-shadow);
@@ -22,7 +22,7 @@
 }
 
 .mobile-app .graph-stage {
-  height: clamp(195px, 38dvh, 330px);
+  height: clamp(185px, 34dvh, 300px);
 }
 
 .mobile-app .geometry-workspace {
@@ -32,12 +32,12 @@
 
 .mobile-app .geo-canvas-card {
   position: sticky;
-  top: 4px;
-  z-index: 24;
+  top: calc(74px + env(safe-area-inset-top, 0px));
+  z-index: 12;
 }
 
 .mobile-app .geo-stage {
-  height: clamp(195px, 38dvh, 330px);
+  height: clamp(185px, 34dvh, 300px);
 }
 
 .mobile-app .graph-stage canvas {
@@ -58,6 +58,7 @@
 }
 
 .mobile-app .sidebar {
+  z-index: 90;
   border-radius: 0 26px 26px 0;
 }
 
