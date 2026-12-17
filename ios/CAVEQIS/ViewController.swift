@@ -7,6 +7,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
     private var mcpServer: LocalMcpServer?
     private var serverOrigin: String?
     private var appDarkOverride: Bool?
+    private var lastKeyboardHeight: Int = -1
 
     private var systemIsDark: Bool {
         UIScreen.main.traitCollection.userInterfaceStyle == .dark
@@ -19,6 +20,18 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             self,
             selector: #selector(handleEnterBackground),
             name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillHide),
+            name: UIResponder.keyboardWillHideNotification,
             object: nil
         )
 
@@ -78,6 +91,28 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
         mcpServer?.stop()
         mcpServer = nil
         dispatchMcpStatus(id: 0, json: "{\"enabled\":false}")
+    }
+
+    @objc private func handleKeyboardWillChangeFrame(_ notification: Notification) {
+        guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let webView else { return }
+        let converted = view.convert(endFrame, from: nil)
+        let overlap = max(0, webView.frame.maxY - converted.minY)
+        dispatchKeyboardInset(Int(round(overlap)))
+    }
+
+    @objc private func handleKeyboardWillHide() {
+        dispatchKeyboardInset(0)
+    }
+
+    private func dispatchKeyboardInset(_ height: Int) {
+        let clamped = max(0, height)
+        guard clamped != lastKeyboardHeight else { return }
+        lastKeyboardHeight = clamped
+        webView?.evaluateJavaScript(
+            "window.CaveqisMobileSheet?.setKeyboardInset?.(\(clamped))",
+            completionHandler: nil
+        )
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

@@ -1,51 +1,615 @@
-.mobile-app .graph-workspace {
-  grid-template-columns: minmax(0, 1fr);
+/* Android mobile-app layout: full-screen canvas behind a draggable/collapsible
+ * bottom drawer for Graphing and Geometry, with strict z-index hierarchy:
+ *   canvas (4) < floating controls (12) < bottom drawer (20)
+ *   < topbar (30) < sidebar backdrop (80) < sidebar (90) < key preview (120)
+ */
+.mobile-app {
+  --mobile-safe-top: env(safe-area-inset-top, 0px);
+  --mobile-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --mobile-topbar-offset: calc(64px + var(--mobile-safe-top));
+  --mobile-kb-height: 0px;
 }
 
-.mobile-app .graph-editor {
-  display: flex;
-  flex-direction: column;
+.mobile-app main {
+  padding-bottom: calc(28px + var(--mobile-safe-bottom) + var(--mobile-kb-height, 0px));
 }
 
-.mobile-app .graph-editor > .graph-chart-card {
-  order: -2;
-  position: sticky;
-  top: 74px;
-  z-index: 12;
-  margin-top: 0;
-  margin-bottom: 12px;
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+.mobile-app .sidebar {
+  z-index: 90;
+  border-radius: 0 26px 26px 0;
 }
 
-.mobile-app .graph-editor > .card-heading {
-  order: -1;
+.mobile-app .topbar {
+  z-index: 30;
+  margin: 8px 10px 0;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
 }
 
-.mobile-app .graph-stage {
-  height: clamp(185px, 34dvh, 300px);
-}
-
-.mobile-app .geometry-workspace {
-  display: flex;
-  flex-direction: column;
-}
-
-.mobile-app .geo-canvas-card {
-  position: sticky;
-  top: 74px;
-  z-index: 12;
-}
-
-.mobile-app .geo-stage {
-  height: clamp(185px, 34dvh, 300px);
-}
-
-.mobile-app .graph-stage canvas {
+.mobile-sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 18, 38, 0.38);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   touch-action: none;
 }
 
+.mobile-sidebar-backdrop[hidden] {
+  display: none !important;
+}
+
+body.reduce-transparency .mobile-sidebar-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Full-screen canvas workspace (Graphing & Geometry only) */
+.mobile-app body.mobile-canvas-page {
+  overflow: hidden;
+  height: var(--mobile-vh, 100svh);
+  overscroll-behavior: none;
+}
+
+.mobile-app body.mobile-canvas-page .workspace {
+  margin-left: 0;
+}
+
+.mobile-app body.mobile-canvas-page .mobile-menu {
+  display: grid;
+}
+
+.mobile-app body.mobile-canvas-page .sidebar:not(.open) {
+  transform: translateX(-100%);
+  visibility: hidden;
+}
+
+.mobile-app body.mobile-canvas-page .sidebar.open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.mobile-app body.mobile-canvas-page .sidebar-close {
+  display: grid;
+}
+
+.mobile-app body.mobile-canvas-page .topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: calc(8px + var(--mobile-safe-top)) 10px 0;
+  min-height: 48px;
+  height: auto;
+  padding: 6px 12px;
+  border-radius: 18px;
+  background: var(--glass-strong);
+  box-shadow: var(--glass-highlight), 0 8px 24px rgba(18, 22, 48, 0.14);
+}
+
+.mobile-app body.mobile-canvas-page .page-heading {
+  display: none;
+}
+
+.mobile-app body.mobile-canvas-page main {
+  padding: 0;
+  margin: 0;
+}
+
+.mobile-app body.mobile-canvas-page #graph-panel:not([hidden]),
+.mobile-app body.mobile-canvas-page #geometry-panel:not([hidden]) {
+  display: block;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* Full-bleed background canvas cards */
+.mobile-app body.mobile-canvas-page .graph-chart-card,
+.mobile-app body.mobile-canvas-page .geo-canvas-card {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  overflow: hidden;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.mobile-app body.mobile-canvas-page .graph-stage,
+.mobile-app body.mobile-canvas-page .geo-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+}
+
+.mobile-app .graph-stage canvas,
+.mobile-app .geo-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Floating compact controls over the full-screen canvas (z-index: 12) */
+.mobile-app body.mobile-canvas-page .graph-chart-card > .graph-chart-header,
+.mobile-app body.mobile-canvas-page .geo-canvas-card > .graph-chart-header {
+  position: fixed;
+  top: calc(var(--mobile-topbar-offset) + 6px);
+  left: 10px;
+  right: 10px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.mobile-app body.mobile-canvas-page #graph-chart-title,
+.mobile-app body.mobile-canvas-page #geo-canvas-title {
+  display: none;
+}
+
+.mobile-app body.mobile-canvas-page .graph-header-left,
+.mobile-app body.mobile-canvas-page .graph-tools {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 6px 20px rgba(18, 22, 48, 0.14);
+}
+
+.mobile-app body.mobile-canvas-page .geo-canvas-card > .graph-chart-header {
+  justify-content: flex-end;
+}
+
+.mobile-app body.mobile-canvas-page .graph-dim-switch {
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.mobile-app body.mobile-canvas-page .graph-dim-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mobile-app body.mobile-canvas-page .graph-tools button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+
+.mobile-app body.mobile-canvas-page .graph-tools .graph-export {
+  font-size: 12px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.mobile-app body.mobile-canvas-page .graph-3d-controls:not([hidden]) {
+  position: fixed;
+  top: calc(var(--mobile-topbar-offset) + 52px);
+  left: 10px;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 14px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 6px 18px rgba(18, 22, 48, 0.12);
+}
+
+.mobile-app body.mobile-canvas-page .graph-chart-card > .graph-chart-footer {
+  position: fixed;
+  top: calc(var(--mobile-topbar-offset) + 52px);
+  right: 10px;
+  left: auto;
+  z-index: 11;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 14px rgba(18, 22, 48, 0.1);
+  pointer-events: none;
+  max-width: calc(100vw - 20px);
+}
+
+.mobile-app body.mobile-canvas-page .graph-chart-card:has(.graph-3d-controls:not([hidden])) > .graph-chart-footer {
+  top: calc(var(--mobile-topbar-offset) + 94px);
+  left: 10px;
+  right: auto;
+}
+
+.mobile-app body.mobile-canvas-page #graph-navigation-hint {
+  display: none;
+}
+
+.mobile-app body.mobile-canvas-page .graph-landmark-field:not([hidden]) {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--glass-subtle);
+  border: 1px solid var(--glass-edge);
+}
+
+/* Geometry horizontal quick tool strip (z-index: 12) */
+.mobile-geo-quickbar {
+  position: fixed;
+  top: calc(var(--mobile-topbar-offset) + 50px);
+  left: 10px;
+  right: 10px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 16px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 8px 22px rgba(18, 22, 48, 0.14);
+}
+
+.mobile-geo-quickbar::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-geo-quick-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mobile-geo-quick-btn.active,
+.mobile-geo-quick-btn[aria-pressed="true"] {
+  color: #ffffff;
+  background: linear-gradient(135deg, #6d66eb 0%, #564fd6 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 12px rgba(84, 78, 214, 0.3);
+}
+
+.mobile-geo-quick-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.mobile-app body.mobile-canvas-page .geo-param-bar {
+  position: fixed;
+  top: calc(var(--mobile-topbar-offset) + 104px);
+  left: 10px;
+  right: 10px;
+  z-index: 11;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 14px rgba(18, 22, 48, 0.1);
+  font-size: 12px;
+}
+
+.mobile-app body.mobile-canvas-page .geo-canvas-card > .graph-chart-footer {
+  position: fixed;
+  left: 10px;
+  bottom: calc(68px + var(--mobile-safe-bottom));
+  z-index: 11;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 14px rgba(18, 22, 48, 0.12);
+}
+
+/* Draggable & Collapsible Bottom Drawer (z-index: 20, strictly below topbar 30 & sidebar 90) */
+.mobile-app .mobile-bottom-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-radius: 22px 22px 0 0;
+  border: 1px solid var(--glass-border);
+  border-bottom: 0;
+  background: var(--glass-strong);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  box-shadow: 0 -10px 36px rgba(18, 22, 48, 0.22);
+  overflow: hidden;
+  height: var(--sheet-height, 46svh);
+  max-height: calc(var(--mobile-vh, 100svh) - var(--mobile-topbar-offset) - 8px);
+  transition: height 0.24s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Lift an open bottom sheet smoothly above the OS keyboard while keeping
+ * the full-screen background canvas, topbar, and outer page 100% fixed. */
+.mobile-app body.mobile-kb-open .mobile-bottom-sheet:not(.is-collapsed) {
+  bottom: var(--mobile-kb-height, 0px);
+  max-height: calc(var(--mobile-vh, 100svh) - var(--mobile-topbar-offset) - var(--mobile-kb-height, 0px) - 8px);
+}
+
+.mobile-app body.mobile-kb-open dialog[open] {
+  max-height: calc(var(--mobile-vh, 100svh) - var(--mobile-kb-height, 0px) - 24px);
+  transform: translateY(calc(var(--mobile-kb-height, 0px) * -0.45));
+}
+
+.mobile-app .mobile-bottom-sheet.is-dragging {
+  transition: none;
+}
+
+.mobile-app .mobile-bottom-sheet.is-collapsed {
+  height: calc(58px + var(--mobile-safe-bottom));
+}
+
+.mobile-app .mobile-bottom-sheet.is-half {
+  height: var(--sheet-height, 46svh);
+}
+
+.mobile-app .mobile-bottom-sheet.is-expanded {
+  height: var(--sheet-height, 78svh);
+}
+
+/* Give Graphing sheet comfortable room when docked keypad is open in half mode */
+.mobile-app .graph-editor.mobile-bottom-sheet.is-half:has(#graph-keyboard[open]) {
+  height: var(--sheet-height, min(64svh, calc(var(--mobile-vh, 100svh) - var(--mobile-topbar-offset) - 16px)));
+}
+
+.mobile-sheet-header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 6px;
+  border-bottom: 1px solid var(--glass-edge);
+}
+
+.mobile-bottom-sheet.is-collapsed .mobile-sheet-header {
+  border-bottom: 0;
+  padding-bottom: max(8px, var(--mobile-safe-bottom));
+}
+
+.mobile-sheet-handle {
+  width: 100%;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.mobile-sheet-handle.dragging {
+  cursor: grabbing;
+}
+
+.mobile-sheet-grip {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.mobile-sheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.mobile-sheet-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.mobile-sheet-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mobile-sheet-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--tint);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-sheet-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-sheet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-subtle);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.mobile-sheet-kbd-btn.active,
+.mobile-sheet-kbd-btn[aria-pressed="true"] {
+  color: #ffffff;
+  background: linear-gradient(135deg, #6d66eb 0%, #564fd6 100%);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 4px 10px rgba(84, 78, 214, 0.28);
+}
+
+.mobile-sheet-collapse-btn {
+  min-width: 36px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--primary);
+}
+
+.mobile-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px max(14px, var(--mobile-safe-bottom));
+}
+
+.mobile-bottom-sheet.is-collapsed .mobile-sheet-body,
+.mobile-bottom-sheet.is-collapsed #graph-keyboard {
+  display: none;
+}
+
+/* Hide redundant headings/toolbar inside mobile sheets */
+.mobile-app .graph-editor .mobile-sheet-body > .card-heading {
+  display: none;
+}
+
+.mobile-app .geo-side-card #geo-toolbar {
+  display: none;
+}
+
+.mobile-app .geo-side-card .mobile-sheet-body > .card-heading {
+  margin-bottom: 10px;
+}
+
+.mobile-app .geo-side-card .mobile-sheet-body > .card-heading h2 {
+  font-size: 13.5px;
+}
+
+/* Docked fixed math keypad at bottom of Graphing sheet (zero layout shift!) */
+.mobile-app .graph-editor.mobile-bottom-sheet > #graph-keyboard {
+  flex: none;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--glass-edge);
+  border-radius: 0;
+  background: var(--bg);
+  padding: 7px 10px max(10px, var(--mobile-safe-bottom));
+  max-height: 36svh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mobile-app .graph-editor.mobile-bottom-sheet > #graph-keyboard:not([open]) {
+  display: none;
+}
+
+.mobile-app .graph-editor.mobile-bottom-sheet > #graph-keyboard > summary {
+  display: none;
+}
+
+.mobile-app .graph-editor.mobile-bottom-sheet > #graph-keyboard .graph-keyboard-toolbar {
+  margin: 0 0 6px;
+}
+
+.mobile-app .graph-editor.mobile-bottom-sheet .graph-table {
+  margin-top: 12px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--glass-subtle);
+  border: 1px solid var(--glass-edge);
+  box-shadow: none;
+}
+
 .mobile-app #graph-parameters {
-  padding: 12px;
+  padding: 10px 12px;
 }
 
 .mobile-app .graph-slider input[type="range"] {
@@ -57,21 +621,32 @@
   height: 26px;
 }
 
-.mobile-app .sidebar {
-  z-index: 90;
-  border-radius: 0 26px 26px 0;
+.mobile-sheet-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.mobile-app .topbar {
-  margin: 8px 10px 0;
-  border-radius: 20px;
-  border: 1px solid var(--glass-border);
+.mobile-app body.reduce-transparency .mobile-bottom-sheet,
+.mobile-app body.reduce-transparency .mobile-geo-quickbar,
+.mobile-app body.reduce-transparency.mobile-canvas-page .graph-header-left,
+.mobile-app body.reduce-transparency.mobile-canvas-page .graph-tools {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--card);
 }
 
 @media (max-width: 460px) {
-  .mobile-app main { padding-inline: 11px; }
-  .mobile-app .graph-editor { padding-inline: 10px; }
-  .mobile-app .graph-chart-header,
-  .mobile-app .graph-chart-footer { padding-inline: 9px; }
-  .mobile-app .graph-stage { height: clamp(210px, 39vh, 355px); }
+  .mobile-app main {
+    padding-inline: 11px;
+  }
+  .mobile-app body.mobile-canvas-page main {
+    padding-inline: 0;
+  }
+  .mobile-app body.mobile-canvas-page .graph-tools .graph-export {
+    padding-inline: 8px;
+  }
 }

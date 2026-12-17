@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -74,6 +75,7 @@ public final class MainActivity extends Activity {
     private String pendingRequest;
     private ValueCallback<Uri[]> fileChooser;
     private byte[] pendingExport;
+    private int lastKeyboardInsetCss = -1;
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -93,12 +95,26 @@ public final class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        if (Build.VERSION.SDK_INT >= 35) {
+        if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
-                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.ime());
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-                return insets;
+                if (Build.VERSION.SDK_INT >= 35) {
+                    // Pad ONLY for system bars & display cutout — never IME — so the WebView
+                    // and full-screen canvases never squish or forcibly jump when the OS keyboard opens.
+                    Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                }
+                int imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                int navBottom = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
+                dispatchKeyboardInset(Math.max(0, imeBottom - navBottom));
+                return Build.VERSION.SDK_INT >= 35 ? insets : view.onApplyWindowInsets(insets);
+            });
+        } else {
+            root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                Rect visible = new Rect();
+                root.getWindowVisibleDisplayFrame(visible);
+                int rootHeight = root.getRootView().getHeight();
+                int diff = Math.max(0, rootHeight - visible.bottom);
+                dispatchKeyboardInset(diff > rootHeight * 0.15 ? diff : 0);
             });
         }
         setContentView(root);
@@ -114,6 +130,15 @@ public final class MainActivity extends Activity {
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
         bound = bindService(new Intent(this, CalculationService.class), connection, BIND_AUTO_CREATE);
         web.loadUrl(START);
+    }
+
+    private void dispatchKeyboardInset(int rawPx) {
+        if (web == null) return;
+        float density = Math.max(1f, getResources().getDisplayMetrics().density);
+        int cssPx = Math.max(0, Math.round(rawPx / density));
+        if (cssPx == lastKeyboardInsetCss) return;
+        lastKeyboardInsetCss = cssPx;
+        web.evaluateJavascript("window.CaveqisMobileSheet?.setKeyboardInset?.(" + cssPx + ")", null);
     }
 
     private static boolean systemDark(Configuration configuration) {

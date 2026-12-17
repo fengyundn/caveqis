@@ -82,4 +82,33 @@ test("installKeyPreviews suppresses duplicate trusted touch click even when deta
     stopImmediatePropagation() { kbPrevented = true; },
   });
   assert.equal(kbPrevented, false);
+
+  // Shifted delayed trusted click on an adjacent key (e.g. tapping `x` causes preview
+  // layout shift so `exp` slides under the finger's tap coordinates) MUST be suppressed.
+  const buttonExp = {
+    dataset: { graphKey: "exp()" },
+    textContent: "exp",
+    disabled: false,
+    isConnected: true,
+    classList: { add(){}, remove(){} },
+    getBoundingClientRect: () => ({ left: 10, right: 50, top: 10, bottom: 50 }),
+    closest: () => buttonExp,
+    dispatchEvent(ev) { dispatched.push(ev); return true; },
+  };
+  docListeners.pointerdown[0]({ target: button, button: 0, pointerId: 3, isPrimary: true, preventDefault(){} });
+  viewListeners.pointerup[0]({ type: "pointerup", pointerId: 3, clientX: 25, clientY: 25 });
+  let ghostPrevented = false, ghostStopped = false;
+  docListeners.click[0]({
+    isTrusted: true, detail: 1, target: buttonExp, clientX: 26, clientY: 26,
+    preventDefault() { ghostPrevented = true; },
+    stopImmediatePropagation() { ghostStopped = true; },
+  });
+  assert.equal(ghostPrevented, true);
+  assert.equal(ghostStopped, true);
+
+  // A subsequent genuine tap on `exp` (starting with a fresh pointerdown) works normally.
+  const beforeExpTap = dispatched.length;
+  docListeners.pointerdown[0]({ target: buttonExp, button: 0, pointerId: 4, isPrimary: true, preventDefault(){} });
+  viewListeners.pointerup[0]({ type: "pointerup", pointerId: 4, clientX: 25, clientY: 25 });
+  assert.equal(dispatched.length, beforeExpTap + 1);
 });

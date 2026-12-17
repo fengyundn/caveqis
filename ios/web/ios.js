@@ -12,9 +12,7 @@
   const localized = (en, zh) => document.documentElement.lang.startsWith("zh") ? zh : en;
 
   document.documentElement.classList.add("mobile-app", "ios-app");
-  const chart = document.querySelector(".graph-chart-card");
-  const parameters = document.getElementById("graph-parameters");
-  if (chart && parameters) parameters.before(chart);
+  window.CaveqisMobileSheet?.init?.();
 
   function response(payload) {
     return { json: async () => (typeof payload === "string" ? JSON.parse(payload) : payload) };
