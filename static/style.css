@@ -439,6 +439,9 @@ button.math-key-held { background: var(--tint); color: var(--primary); }
 .graph-key-grid button.graph-key-wide { grid-column: span 2; }
 .graph-key-grid button, .graph-edit-keys button, .graph-example-groups button {
   min-height: 38px; padding: 2px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text);
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .graph-key-grid button { font: 1rem Cambria, Georgia, serif; overflow-wrap: anywhere; }
 .graph-edit-keys button { width: 32px; color: var(--primary); }

@@ -58,9 +58,16 @@
       held = null;
       preview.hidden = true;
       if (event?.type !== "pointerup") return;
-      // Record the just-released key so the browser's follow-up trusted click
-      // (which can have detail === 0 after pointerdown.preventDefault on mobile) is suppressed once.
-      suppressedClick = {button, time: Date.now()};
+      // Record the just-released key AND pointer coordinates so the browser's
+      // delayed native click is suppressed even if the synthetic click caused a
+      // layout shift (e.g. formula preview opening above the keypad and sliding
+      // an adjacent key like `exp` under the original tap coordinates).
+      suppressedClick = {
+        button,
+        time: Date.now(),
+        x: Number.isFinite(event.clientX) ? event.clientX : null,
+        y: Number.isFinite(event.clientY) ? event.clientY : null,
+      };
       if (current.repeated || current.clearedAll) return;
       const bounds = button.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
@@ -71,10 +78,11 @@
     }
 
     document.addEventListener("pointerdown", event => {
-      const button = event.target.closest(keys);
+      // Any genuine new press begins a fresh gesture, so clear stale click suppression.
+      suppressedClick = null;
+      const button = event.target?.closest?.(keys);
       if (!button || button.disabled || event.button !== 0 || event.isPrimary === false) return;
       release();
-      suppressedClick = null;
       event.preventDefault();
       held = {button,pointerId:event.pointerId,repeated:false,clearedAll:false,repeatDelay:null,repeatInterval:null,clearAllTimer:null};
       button.classList.add("math-key-held");
@@ -103,18 +111,26 @@
           button.dispatchEvent(new view.CustomEvent("caveqis-clear-input",{bubbles:true,detail:{button}}));
         }, 1000);
       }
-    });
+    }, true);
     for (const event of ["pointerup","pointercancel","lostpointercapture"]) view.addEventListener(event,release,true);
     document.addEventListener("keydown", event => {
       if (event.key === "Enter" || event.key === " ") suppressedClick = null;
     }, true);
     document.addEventListener("click",event=>{
       if (!suppressedClick || !event.isTrusted) return;
-      if (Date.now() - suppressedClick.time > 800) {
+      if (Date.now() - suppressedClick.time > 650) {
         suppressedClick = null;
         return;
       }
-      if (event.target.closest(keys) !== suppressedClick.button) return;
+      const hitKey = event.target?.closest?.(keys);
+      const sameKey = hitKey === suppressedClick.button;
+      const hasRealCoords = suppressedClick.x !== null && suppressedClick.y !== null
+        && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+        && !(suppressedClick.x === 0 && suppressedClick.y === 0 && event.clientX === 0 && event.clientY === 0);
+      const nearRelease = hasRealCoords
+        && Math.hypot(event.clientX - suppressedClick.x, event.clientY - suppressedClick.y) <= 44;
+      const zeroDetailKey = event.detail === 0 && Boolean(hitKey);
+      if (!sameKey && !nearRelease && !zeroDetailKey) return;
       suppressedClick = null;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -166,6 +182,16 @@
     field.dataset.systemKeyboard = active ? "true" : "false";
     if (active) {
       field.setAttribute("inputmode", "text");
+      // On mobile WebViews, toggling inputmode on an already-focused element may not
+      // open the OS keyboard until focus is re-acquired (without scrolling the page).
+      if (isMobileKeypadMode(doc) && doc.activeElement === field) {
+        try {
+          field.dataset.systemKeyboardSwitching = "true";
+          field.blur();
+        } finally {
+          delete field.dataset.systemKeyboardSwitching;
+        }
+      }
       field.focus({preventScroll: true});
     } else {
       if (isMobileKeypadMode(doc)) field.setAttribute("inputmode", "none");
@@ -175,7 +201,7 @@
     syncSystemKeyboardButtons(doc, key, active);
   }
   function deactivateSystemKeyboard(field, targetKey) {
-    if (!field) return;
+    if (!field || field.dataset.systemKeyboardSwitching === "true") return;
     const doc = field.ownerDocument;
     const wasEnabled = field.dataset.systemKeyboard === "true";
     if (wasEnabled) {

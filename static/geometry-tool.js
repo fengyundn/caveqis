@@ -1187,6 +1187,7 @@ function renderGeoToolbar() {
     ).join("")}</div></div>`;
   }).join("");
   setGeoTool(geoTool);
+  window.CaveqisMobileSheet?.syncGeoQuickbar?.();
 }
 
 function renderGeoSliders() {

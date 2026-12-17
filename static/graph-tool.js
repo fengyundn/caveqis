@@ -1367,7 +1367,7 @@ graphElement("graph-rows").addEventListener("click",event=>{
     const input = document.querySelector(`[data-graph-row="${id}"] .graph-formula`);
     if (input && Number.isInteger(col) && col >= 1) {
       const idx = Math.max(0, Math.min(input.value.length, col - 1));
-      input.focus();
+      input.focus({preventScroll:true});
       input.setSelectionRange(idx, Math.min(input.value.length, idx + 1));
     }
     return;
@@ -1474,7 +1474,7 @@ graphElement("graph-restore").addEventListener("click",()=>{
   if (!graphBeforeLoad) return;
   applyGraphState(graphBeforeLoad,false);
   graphBeforeLoad = undefined;
-  graphElement("graph-examples").focus();
+  graphElement("graph-examples").focus({preventScroll:true});
 });
 function updateSliderSpeedControls(wrap, name) {
   if (!wrap) return;

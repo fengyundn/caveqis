@@ -24,7 +24,7 @@ function workspace({history=[],hash="",graph,android=false,desktop=false,userAge
   window.localStorage.setItem("shuyan-history-v1",JSON.stringify(history));
   window.eval(fs.readFileSync(path.join(root,"static/math-input.js"),"utf8"));
   window.eval(fs.readFileSync(path.join(root,"static/formula-preview.js"),"utf8"));
-  const programs = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-3d.js","graph-tool.js","geometry-tool.js","formula-builder.js"].map(script => fs.readFileSync(path.join(root,"static",script),"utf8"));
+  const programs = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-3d.js","graph-tool.js","geometry-tool.js","formula-builder.js","mobile-sheet.js"].map(script => fs.readFileSync(path.join(root,"static",script),"utf8"));
   if (android) {
     window.CaveqisNative = {isSystemDark:()=>systemTheme.matches};
     programs.push(fs.readFileSync(path.join(root,"android/app/src/main/web/android.js"),"utf8"));
@@ -88,13 +88,41 @@ test("science has one math input and a shared operation selector",()=>{
   } finally {app.close();}
 });
 
-test("Android keeps the chart and sliders together and follows the native theme",()=>{
+test("Android uses full-screen canvas behind a collapsible bottom drawer, docked keypad, and follows native theme",()=>{
   const app = workspace({hash:"#graph",android:true});
   try {
     const chart = app.$(".graph-chart-card");
-    assert.equal(chart.previousElementSibling.id,"graph-keyboard");
-    assert.equal(chart.nextElementSibling.id,"graph-parameters");
+    const editor = app.$(".graph-editor");
+    assert.equal(chart.parentElement, app.$("#graph-panel"));
+    assert.ok(editor.classList.contains("mobile-bottom-sheet"));
+    assert.ok(app.window.document.body.classList.contains("mobile-canvas-page"));
+    assert.equal(app.$("#graph-keyboard").parentElement, editor);
+    assert.equal(app.$("#graph-keyboard").open, false);
+    assert.equal(app.$("#graph-table").parentElement, editor.querySelector(".mobile-sheet-body"));
     assert.equal(app.$("#android-keypad"),null);
+    // Keypad toggle button opens/closes the docked keypad and Android back button closes it first
+    app.$("#mobile-graph-keypad-toggle").click();
+    assert.equal(app.$("#graph-keyboard").open, true);
+    assert.equal(app.window.CaveqisPlatform.handleBack(), "handled");
+    assert.equal(app.$("#graph-keyboard").open, false);
+    // Collapse button collapses the bottom sheet to reveal the full-screen canvas
+    app.$("#mobile-graph-sheet-toggle").click();
+    assert.ok(editor.classList.contains("is-collapsed"));
+    app.$("#mobile-graph-sheet-toggle").click();
+    assert.ok(editor.classList.contains("is-half"));
+    // Geometry page mounts the horizontal quick tool strip and collapsed bottom sheet
+    app.$('[data-category="geometry"]').click();
+    assert.ok(app.window.document.body.classList.contains("mobile-canvas-page"));
+    assert.ok(app.$("#mobile-geo-quickbar"));
+    assert.equal(app.$("#mobile-geo-quickbar").children.length, 24);
+    assert.ok(app.$(".geo-side-card").classList.contains("is-collapsed"));
+    // Sidebar backdrop appears when sidebar opens and dismisses sidebar cleanly
+    assert.equal(app.$("#mobile-sidebar-backdrop").hidden, true);
+    app.$("#mobile-menu").click();
+    assert.equal(app.$("#sidebar").classList.contains("open"), true);
+    // Returning to a non-canvas page exits mobile-canvas-page
+    app.$('[data-category="calculate"]').click();
+    assert.equal(app.window.document.body.classList.contains("mobile-canvas-page"), false);
     app.setSystemDark(true);
     assert.ok(app.window.document.body.classList.contains("dark"));
     const theme = app.$("#theme-select");
@@ -102,6 +130,36 @@ test("Android keeps the chart and sliders together and follows the native theme"
     theme.dispatchEvent(new app.window.Event("change"));
     app.setSystemDark(true);
     assert.equal(app.window.document.body.classList.contains("dark"),false);
+  } finally {app.close();}
+});
+
+test("mobile graphing keypad docks cleanly and inserts x and exp independently",()=>{
+  const app = workspace({hash:"#graph",android:true});
+  try {
+    app.$("#mobile-graph-keypad-toggle").click();
+    const input = app.$("#graph-rows .graph-formula");
+    input.value = "";
+    input.setSelectionRange(0, 0);
+    const keyX = app.$('#graph-key-grid button[data-graph-key="x"]');
+    const keyExp = app.$('#graph-key-grid button[data-graph-key="exp()"]');
+    assert.ok(keyX && keyExp);
+    keyX.getBoundingClientRect = () => ({left:100, right:148, top:500, bottom:538});
+    keyX.dispatchEvent(new app.window.PointerEvent("pointerdown",{bubbles:true,button:0,pointerId:7,pointerType:"touch",isPrimary:true,clientX:120,clientY:518}));
+    keyX.dispatchEvent(new app.window.PointerEvent("pointerup",{bubbles:true,button:0,pointerId:7,pointerType:"touch",isPrimary:true,clientX:120,clientY:518}));
+    assert.equal(input.value, "x");
+    keyExp.getBoundingClientRect = () => ({left:100, right:148, top:500, bottom:538});
+    keyExp.dispatchEvent(new app.window.PointerEvent("pointerdown",{bubbles:true,button:0,pointerId:8,pointerType:"touch",isPrimary:true,clientX:120,clientY:518}));
+    keyExp.dispatchEvent(new app.window.PointerEvent("pointerup",{bubbles:true,button:0,pointerId:8,pointerType:"touch",isPrimary:true,clientX:120,clientY:518}));
+    assert.equal(input.value, "xexp()");
+    // Opening the OS soft keyboard sets --mobile-kb-height, toggles mobile-kb-open,
+    // and auto-closes the custom math keypad so two keyboards never stack.
+    app.window.CaveqisMobileSheet.setKeyboardInset(300);
+    assert.equal(app.window.document.documentElement.style.getPropertyValue("--mobile-kb-height"), "300px");
+    assert.equal(app.window.document.body.classList.contains("mobile-kb-open"), true);
+    assert.equal(app.$("#graph-keyboard").open, false);
+    app.window.CaveqisMobileSheet.setKeyboardInset(0);
+    assert.equal(app.window.document.documentElement.style.getPropertyValue("--mobile-kb-height"), "0px");
+    assert.equal(app.window.document.body.classList.contains("mobile-kb-open"), false);
   } finally {app.close();}
 });
 
@@ -838,7 +896,7 @@ test("macOS and iOS keep the coordinate plane and parameter sliders visible toge
     window.Worker = class { addEventListener(){} postMessage(){} terminate(){} };
     window.matchMedia = () => ({matches:false});
     window.eval(fs.readFileSync(path.join(root,"static/math-input.js"),"utf8"));
-    const scripts = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-tool.js","formula-builder.js"]
+    const scripts = ["locale.js","examples.js","guide.js","units.js","utility-tools.js","graph-math.js","graph-canvas.js","graph-state.js","graph-library.js","graph-tool.js","geometry-tool.js","formula-builder.js","mobile-sheet.js"]
       .map(s => fs.readFileSync(path.join(root,"static",s),"utf8"));
     scripts.push(fs.readFileSync(path.join(root,"ios/web/ios.js"),"utf8"));
     scripts.push(fs.readFileSync(path.join(root,"static/app.js"),"utf8"));
@@ -855,7 +913,11 @@ test("macOS and iOS keep the coordinate plane and parameter sliders visible toge
     langSelect.dispatchEvent(new window.Event("change", {bubbles:true}));
     assert.match(window.document.querySelector("#ios-guide-content").textContent,/SideStore.*快捷指令/su);
     const chart = window.document.querySelector(".graph-chart-card");
-    assert.equal(chart.nextElementSibling.id,"graph-parameters");
+    const editor = window.document.querySelector(".graph-editor");
+    assert.equal(chart.parentElement, window.document.querySelector("#graph-panel"));
+    assert.ok(editor.classList.contains("mobile-bottom-sheet"));
+    assert.ok(window.document.body.classList.contains("mobile-canvas-page"));
+    assert.equal(window.document.querySelector("#graph-parameters").parentElement, editor.querySelector(".mobile-sheet-body"));
   } finally {dom.window.close();}
 });
 

@@ -624,6 +624,7 @@ function renderHeading() {
   $("#math-workspace").hidden = Boolean(utility);
   $("#service-state").hidden = Boolean(utility);
   for (const name of Object.keys(utilityViews)) $(`#${name}-panel`).hidden = utilityPage !== name;
+  window.CaveqisMobileSheet?.syncPage?.(utilityPage);
 }
 function switchCategory(next, save=true) {
   if (!Object.hasOwn(tools,next)) return;
@@ -655,6 +656,7 @@ function navigate(next, save=true) {
   renderHeading();
   closeNavigation();
   renderUtilityView(next);
+  window.CaveqisMobileSheet?.syncPage?.(utilityPage);
 }
 function updateCalculateLabel() {
   $("#calculate-label").textContent = tr(busy ? "正在计算" : category === "equations" ? "开始求解" : "开始计算");
@@ -906,7 +908,7 @@ document.addEventListener("click",event=>{
     const field = $("#expression") || $("#matrixA");
     if (field && Number.isInteger(col) && col >= 1) {
       const idx = Math.max(0, Math.min(field.value.length, col - 1));
-      field.focus();
+      field.focus({preventScroll:true});
       field.setSelectionRange(idx, Math.min(field.value.length, idx + 1));
     }
     return;

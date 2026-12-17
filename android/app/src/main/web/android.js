@@ -9,9 +9,7 @@
   const localized = (en, zh) => document.documentElement.lang.startsWith("zh") ? zh : en;
 
   document.documentElement.classList.add("mobile-app");
-  const chart = document.querySelector(".graph-chart-card");
-  const parameters = document.getElementById("graph-parameters");
-  parameters.before(chart);
+  window.CaveqisMobileSheet?.init?.();
 
   function response(payload) {
     return { json: async () => JSON.parse(payload) };
@@ -112,6 +110,9 @@
       const sidebar = document.getElementById("sidebar");
       if (sidebar?.classList.contains("open")) {
         document.getElementById("sidebar-close")?.click();
+        return "handled";
+      }
+      if (window.CaveqisMobileSheet?.handleBack?.()) {
         return "handled";
       }
       return document.getElementById("close-behavior")?.value === "quit" ? "quit" : "background";
