@@ -1105,13 +1105,7 @@ dialog::backdrop {
   box-shadow: 0 12px 32px rgba(10, 14, 34, 0.30);
 }
 
-/* Desktop Graph + Sliders Always Visible Together (Windows, macOS, Linux & Desktop Web) */
-@media (min-width: 1081px) {
-  .graph-chart-card {
-    position: sticky;
-    top: 86px;
-  }
-}
+/* Desktop & Web canvases stay anchored in normal document flow (never follow mouse-wheel scrolling). */
 
 .graph-chart-card #graph-parameters {
   margin: 0 14px 14px;
@@ -3046,14 +3040,8 @@ body.dark .update-prerelease-badge {
   color: var(--text);
 }
 
-/* Mobile Split-Screen Sticky Canvas (Narrow Viewports) */
+/* Narrow-viewport non-mobile canvases keep normal document flow (no sticky scroll following). */
 @media (max-width: 760px) {
-  .graph-workspace .graph-chart-card,
-  .geometry-workspace .geo-canvas-card {
-    position: sticky;
-    top: 74px;
-    z-index: 12;
-  }
   .graph-workspace .graph-stage,
   .geometry-workspace .geo-stage {
     height: clamp(185px, 34dvh, 300px);

@@ -39,8 +39,16 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
         contentController.add(self, name: "caveqis")
 
         let isDark = systemIsDark
+        let savedStorage = UserDefaults.standard.dictionary(forKey: "caveqis.web.storage") as? [String: String] ?? [:]
+        let storageJson: String = {
+            if let data = try? JSONSerialization.data(withJSONObject: savedStorage),
+               let text = String(data: data, encoding: .utf8) {
+                return text
+            }
+            return "{}"
+        }()
         let bootstrap = WKUserScript(
-            source: "window.__caveqisIOS = true; window.__caveqisSystemDark = \(isDark ? "true" : "false");",
+            source: "window.__caveqisIOS = true; window.__caveqisSystemDark = \(isDark ? "true" : "false"); window.__caveqisBootstrapStorage = \(storageJson);",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -218,6 +226,23 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
             let status = body["status"] as? Int ?? 200
             let replyBody = body["body"] as? String ?? ""
             mcpServer?.sendReply(reqId: reqId, status: status, body: replyBody)
+        case "storageSet":
+            if let key = body["key"] as? String,
+               let value = body["value"] as? String,
+               !key.isEmpty, key.count <= 128, value.utf8.count <= 512 * 1024 {
+                var store = UserDefaults.standard.dictionary(forKey: "caveqis.web.storage") as? [String: String] ?? [:]
+                if store[key] != nil || store.count < 256 {
+                    store[key] = value
+                    UserDefaults.standard.set(store, forKey: "caveqis.web.storage")
+                }
+            }
+        case "storageRemove":
+            if let key = body["key"] as? String, !key.isEmpty {
+                var store = UserDefaults.standard.dictionary(forKey: "caveqis.web.storage") as? [String: String] ?? [:]
+                if store.removeValue(forKey: key) != nil {
+                    UserDefaults.standard.set(store, forKey: "caveqis.web.storage")
+                }
+            }
         case "saveFile":
             if let name = body["name"] as? String,
                let encoded = body["data"] as? String,
@@ -343,7 +368,7 @@ final class ViewController: UIViewController, WKScriptMessageHandler, WKNavigati
     }
 
     private func checkForUpdates(id: Int, includePrerelease: Bool) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.7.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.8.0"
         let endpoint = includePrerelease
             ? "https://api.github.com/repos/fengyundn/caveqis/releases?per_page=10"
             : "https://api.github.com/repos/fengyundn/caveqis/releases/latest"

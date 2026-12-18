@@ -28,7 +28,7 @@
       pendingCalc.delete(id);
       clearTimeout(entry.timer);
       if (type === "health") {
-        entry.resolve(response({ ok: Boolean(ok), engine: "SymPy", timeout: 12, version: "2.7.0" }));
+        entry.resolve(response({ ok: Boolean(ok), engine: "SymPy", timeout: 12, version: "2.8.0" }));
       } else if (type === "mcp") {
         entry.resolve(payload);
       } else {
@@ -71,7 +71,7 @@
         return new Promise((resolve) => {
           const timer = setTimeout(() => {
             pendingCalc.delete(id);
-            resolve(response({ ok: true, engine: "SymPy", timeout: 12, version: "2.7.0" }));
+            resolve(response({ ok: true, engine: "SymPy", timeout: 12, version: "2.8.0" }));
           }, 25000);
           pendingCalc.set(id, { resolve, timer });
           ensureWorker().postMessage({ id, type: "health" });
@@ -157,6 +157,12 @@
     },
     copyText(text) {
       postNative("copyText", { text });
+    },
+    setStorageItem(key, value) {
+      postNative("storageSet", { key: String(key), value: String(value) });
+    },
+    removeStorageItem(key) {
+      postNative("storageRemove", { key: String(key) });
     },
     openExternal(url) {
       postNative("openExternal", { url });

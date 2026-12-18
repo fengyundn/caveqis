@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish GitHub Release for v2.7.0'
+        description: 'Publish GitHub Release for v2.8.0'
         type: boolean
         default: false
 
@@ -137,8 +137,8 @@ jobs:
             export CAVEQIS_ANDROID_KEYSTORE_PASSWORD=caveqis-release
             gradle -p android :app:assembleRelease --no-daemon
           fi
-          cp android/app/build/outputs/apk/arm64/release/app-arm64-release.apk android/dist/CAVEQIS-2.7.0-android-arm64-v8a.apk
-          cp android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk android/dist/CAVEQIS-2.7.0-android-x86_64.apk
+          cp android/app/build/outputs/apk/arm64/release/app-arm64-release.apk android/dist/CAVEQIS-2.8.0-android-arm64-v8a.apk
+          cp android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk android/dist/CAVEQIS-2.8.0-android-x86_64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -198,7 +198,7 @@ jobs:
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: caveqis-2.7.0-all-platforms
+          name: caveqis-2.8.0-all-platforms
           path: release-assets/*
       - name: Publish GitHub Release (manual opt-in only)
         if: inputs.publish_release == true
@@ -206,7 +206,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [[ "$tag" != v* ]]; then tag="v2.7.0"; fi
+          if [[ "$tag" != v* ]]; then tag="v2.8.0"; fi
           ver="${tag#v}"
           cat > /tmp/release-notes.md <<EOF
           ### What's New in CAVEQIS ${ver}

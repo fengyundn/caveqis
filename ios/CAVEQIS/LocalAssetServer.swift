@@ -18,11 +18,17 @@ final class LocalAssetServer {
         self.rootPrefix = resolved.path.hasSuffix("/") ? resolved.path : resolved.path + "/"
     }
 
+    private static let preferredPort: UInt16 = 47831
+
     func start(completion: @escaping (Result<UInt16, Error>) -> Void) {
+        startListening(port: NWEndpoint.Port(rawValue: Self.preferredPort) ?? .any, allowFallback: true, completion: completion)
+    }
+
+    private func startListening(port preferred: NWEndpoint.Port, allowFallback: Bool, completion: @escaping (Result<UInt16, Error>) -> Void) {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: preferred)
             let listener = try NWListener(using: params)
             self.listener = listener
 
@@ -39,7 +45,12 @@ final class LocalAssetServer {
                 case .failed(let error):
                     if !completed {
                         completed = true
-                        DispatchQueue.main.async { completion(.failure(error)) }
+                        listener.cancel()
+                        if allowFallback && preferred != .any {
+                            self.startListening(port: .any, allowFallback: false, completion: completion)
+                        } else {
+                            DispatchQueue.main.async { completion(.failure(error)) }
+                        }
                     }
                 default:
                     break
@@ -51,7 +62,11 @@ final class LocalAssetServer {
             }
             listener.start(queue: queue)
         } catch {
-            completion(.failure(error))
+            if allowFallback && preferred != .any {
+                startListening(port: .any, allowFallback: false, completion: completion)
+            } else {
+                completion(.failure(error))
+            }
         }
     }
 
