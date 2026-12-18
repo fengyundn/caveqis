@@ -1,6 +1,6 @@
 # CAVEQIS MCP
 
-CAVEQIS 2.7.0 exposes its local math, unit conversion, date calculation, 2D/3D graphing, analytic geometry, function table, statistics, number theory, and live window control engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
+CAVEQIS 2.8.0 exposes its local math, unit conversion, date calculation, 2D/3D graphing, analytic geometry, function table, statistics, number theory, and live window control engine to MCP clients. Calculations run on the device. If the client uses a hosted AI model, the client may send inputs and results to that model.
 
 ## Windows, Linux, and macOS
 
@@ -19,11 +19,26 @@ An example for clients that accept JSON configuration:
   "mcpServers": {
     "caveqis": {
       "command": "/opt/CAVEQIS/resources/engine/caveqis-engine",
-      "args": ["--mcp"]
+      "args": ["--mcp"],
+      "env": {
+        "CAVEQIS_MCP_ON_DEMAND": "1",
+        "CAVEQIS_AUTO_LAUNCH": "1",
+        "CAVEQIS_AUTO_LAUNCH_BACKGROUND": "0"
+      }
     }
   }
 }
 ```
+
+### Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CAVEQIS_MCP_ON_DEMAND` | `1` | When `1` (default), `tools/list` exposes only 5 entry tools (`search_tools`, `describe_tool`, `call_tool`, `app_control`, `caveqis_batch`). Set to `0` (or pass `--all-tools`) to expose all 18 tool schemas upfront. |
+| `CAVEQIS_AUTO_LAUNCH` | `1` | When `1` (default), live UI calls (`app_control`) automatically launch the CAVEQIS desktop app if it is not running yet. Set to `0` to disable auto-launch. |
+| `CAVEQIS_AUTO_LAUNCH_BACKGROUND` | `0` | When `1`, auto-launched CAVEQIS starts silently in the background system tray (`--background`) instead of showing the main window. |
+| `CAVEQIS_APP_PATH` | *(auto)* | Optional explicit path to `CAVEQIS.exe` / `CAVEQIS.app` / `caveqis` if installed in a custom directory. |
+| `CAVEQIS_AUTO_LAUNCH_TIMEOUT` | `15` | Seconds to wait for auto-launched CAVEQIS live bridge readiness (`3`–`30`). |
 
 Use a doubled backslash in a Windows JSON path. From a source checkout, the equivalent is `python caveqis_mcp.py` after installing the Python dependencies.
 
@@ -35,21 +50,23 @@ Use a doubled backslash in a Windows JSON path. From a source checkout, the equi
 
 The server listens on `127.0.0.1` with a randomly assigned port. Treat the bearer token as a credential. A client that only accepts cloud-hosted MCP endpoints cannot reach this address.
 
-## On-Demand Loading & Live App Control
+## On-Demand Loading, Batching & Background Live Control
 
-CAVEQIS 2.7.0 uses **dual-layer lazy loading** so agents stay fast and lean:
+CAVEQIS 2.8.0 uses **dual-layer lazy loading** and an AutoCAD-style on-demand workflow:
 
-1. **On-demand tool discovery (default):** `tools/list` exposes only **4 lightweight entry tools** (`search_tools`, `describe_tool`, `call_tool`, `app_control`) instead of dumping all 17 full schemas into every prompt. Pass `--all-tools` (or set `CAVEQIS_MCP_ALL_TOOLS=1`) if a legacy client requires the flat 17-tool list upfront. Direct calls to any of the 17 tool names are always accepted.
-2. **On-demand backend loading:** SymPy is never imported at startup. Utility, unit conversion, date, geometry, statistics, prime factorization, graph preparation, and live-app calls execute immediately without SymPy overhead; SymPy loads lazily only when a symbolic math tool is called.
-3. **Live App Control (`app_control`):** When CAVEQIS is open on the same machine, it publishes a user-private loopback bridge (`~/.caveqis/live-bridge.json`) protected by a per-session random bearer token. Agents can call `app_control` to switch views, enter an expression and run it live in the UI, plot 2D/3D graphs (with optional per-row `styles`), or draw Geometry constructions (including constrained gliders, arcs, tangents, algebraic points, and `geoSliders`) directly in the open window. If CAVEQIS is closed, `app_control` falls back offline and still returns the computed result or importable document.
+1. **On-demand tool discovery (default `CAVEQIS_MCP_ON_DEMAND=1`):** `tools/list` exposes only **5 lightweight entry tools** (`search_tools`, `describe_tool`, `call_tool`, `app_control`, `caveqis_batch`) plus concise `instructions` in `initialize`. Agents discover tools via `search_tools` (supports English/Chinese keywords, `domain`, `risk`, `limit`), inspect schemas via `describe_tool`, and execute via `call_tool` or `caveqis_batch`. Set `CAVEQIS_MCP_ON_DEMAND=0` (or `CAVEQIS_MCP_ALL_TOOLS=1` / `--all-tools`) for full flat tool listing.
+2. **Multi-step batching (`caveqis_batch`):** Execute up to 20 ordered math and UI steps in one round trip with `dry_run` schema validation and `$bind` / `$bind.field` variable references between steps.
+3. **On-demand backend loading:** SymPy is never imported at startup. Utility, unit conversion, date, geometry, statistics, prime factorization, graph preparation, and live-app calls execute immediately without SymPy overhead; SymPy loads lazily only when a symbolic math tool is called.
+4. **Foreground & Background Live Control (`app_control`):** When CAVEQIS is running — even minimized or hidden in the background system tray — it keeps polling the user-private loopback bridge (`~/.caveqis/live-bridge.json`) with Chromium background throttling disabled. Agents can plot 2D/3D graphs, draw Geometry shapes, run calculations, switch pages, or toggle window visibility (`action="show"` / `"hide"`). If CAVEQIS is not running, `app_control` automatically launches CAVEQIS (`CAVEQIS_AUTO_LAUNCH=1` by default) and executes the command live; if auto-launch is explicitly disabled (`CAVEQIS_AUTO_LAUNCH=0`), it returns a typed `app_not_running` error instead of falling back offline.
 
-## Capability Catalog (17 Tools)
+## Capability Catalog (18 Tools)
 
-CAVEQIS 2.7.0 provides 17 schema-validated MCP tools (default English output with optional `"lang": "zh"` or `"en"`, percent `%` syntax support, concurrent request queueing, and field-level parameter validation diagnostics):
+CAVEQIS 2.8.0 provides 18 schema-validated MCP tools (default English output with optional `"lang": "zh"` or `"en"`, percent `%` syntax support, concurrent request queueing, and typed `kind`/`hint` validation diagnostics):
 
 | Tool | Example arguments | Result |
 | --- | --- | --- |
-| `app_control` | `{"action":"plot_graph","mode":"3d","expressions":["z=sin(sqrt(x^2+y^2))"]}` | Drive the open CAVEQIS window live (calculate, plot 2D/3D graph, draw geometry, navigate, get state) |
+| `app_control` | `{"action":"plot_graph","mode":"3d","expressions":["z=sin(sqrt(x^2+y^2))"]}` | Drive CAVEQIS live in foreground or background tray (calculate, plot 2D/3D graph, draw geometry, navigate, show/hide, get state) |
+| `caveqis_batch` | `{"steps":[{"tool":"solve","args":{"expression":"x^2=4","variables":"x"},"bind":"s"},{"tool":"app_control","args":{"action":"plot_graph","expressions":["y=x^2-4"]}}]}` | Run multi-step workflows in one round trip with `dry_run` validation and `$bind` chaining |
 | `calculate` | `{"expression":"100 + 20%","decimalPlaces":6}` | General exact & numerical calculation across all CAVEQIS categories |
 | `evaluate_expression` | `{"expression":"(x^2-1)/(x-1)","operation":"cancel"}` | Evaluate, simplify, expand, factor, cancel, or simplify trigonometry |
 | `solve` | `{"expression":"x+y=3\nx-y=1","variables":"x,y"}` | Solve scalar equations, systems, numeric roots, ODEs, Volterra integral or matrix equations |

@@ -49,7 +49,7 @@ from caveqis_mcp import dispatch
 def req(method, params=None):
     return dispatch(json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}).encode())
 r1 = req("tools/list")
-assert len(r1["result"]["tools"]) == 4
+assert len(r1["result"]["tools"]) == 5
 r2 = req("tools/call", {"name":"search_tools","arguments":{"query":"geometry"}})
 assert r2["result"]["structuredContent"]["matched"] >= 2
 r3 = req("tools/call", {"name":"describe_tool","arguments":{"name":"convert_units"}})
@@ -167,6 +167,11 @@ print("LAZY_OK")
         client = web_app.app.test_client()
         r_unauth = client.post("/api/live/command", json={"action": "navigate", "payload": {"page": "graph"}})
         self.assertEqual(r_unauth.status_code, 401)
+        r_status_unauth = client.get("/api/live/status")
+        self.assertEqual(r_status_unauth.status_code, 401)
+        r_status_ok = client.get("/api/live/status", headers={"Authorization": f"Bearer {web_app._LIVE_BRIDGE_TOKEN}"})
+        self.assertEqual(r_status_ok.status_code, 200)
+        self.assertTrue(r_status_ok.get_json()["ok"])
         r_csrf = client.post(
             "/api/live/command",
             json={"action": "navigate", "payload": {"page": "graph"}},
@@ -174,21 +179,30 @@ print("LAZY_OK")
         )
         self.assertEqual(r_csrf.status_code, 403)
 
-        # 2. Offline fallback when bridge file does not exist
+        # 2. When app is closed and auto-launch disabled, app_control returns typed error (no offline fallback)
         with tempfile.TemporaryDirectory() as tmpdir:
             missing_bridge = os.path.join(tmpdir, "nonexistent-bridge.json")
             old_env = os.environ.get("CAVEQIS_LIVE_BRIDGE_FILE")
+            old_auto = os.environ.get("CAVEQIS_AUTO_LAUNCH")
             os.environ["CAVEQIS_LIVE_BRIDGE_FILE"] = missing_bridge
+            os.environ["CAVEQIS_AUTO_LAUNCH"] = "0"
             try:
-                offline = mcp_call("app_control", action="calculate", expression="50% + 1")["result"]["structuredContent"]
-                self.assertTrue(offline["ok"])
+                stopped_call = mcp_call("app_control", action="calculate", expression="50% + 1")["result"]
+                self.assertTrue(stopped_call["isError"])
+                offline = stopped_call["structuredContent"]
+                self.assertFalse(offline["ok"])
                 self.assertFalse(offline["appliedToApp"])
-                self.assertEqual(offline["result"]["items"][0]["text"], "3/2")
+                self.assertEqual(offline["kind"], "app_not_running")
+                self.assertEqual(offline["bridge"]["autoLaunch"], False)
             finally:
                 if old_env is None:
                     os.environ.pop("CAVEQIS_LIVE_BRIDGE_FILE", None)
                 else:
                     os.environ["CAVEQIS_LIVE_BRIDGE_FILE"] = old_env
+                if old_auto is None:
+                    os.environ.pop("CAVEQIS_AUTO_LAUNCH", None)
+                else:
+                    os.environ["CAVEQIS_AUTO_LAUNCH"] = old_auto
 
         # 3. Live end-to-end delivery over loopback Waitress server + simulated UI poller
         from waitress import create_server
@@ -250,6 +264,77 @@ print("LAZY_OK")
                     os.environ.pop("CAVEQIS_LIVE_BRIDGE_FILE", None)
                 else:
                     os.environ["CAVEQIS_LIVE_BRIDGE_FILE"] = old_env
+
+    def test_v280_on_demand_toggle_batch_typed_errors_and_auto_launch(self):
+        # 1. CAVEQIS_MCP_ON_DEMAND env toggle (default 1 = 5 entry tools; 0 = all 18 tools)
+        old_od = os.environ.get("CAVEQIS_MCP_ON_DEMAND")
+        try:
+            os.environ["CAVEQIS_MCP_ON_DEMAND"] = "1"
+            od_list = dispatch(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode("utf-8"))
+            self.assertEqual(len(od_list["result"]["tools"]), 5)
+            os.environ["CAVEQIS_MCP_ON_DEMAND"] = "0"
+            full_list = dispatch(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).encode("utf-8"))
+            self.assertEqual(len(full_list["result"]["tools"]), 18)
+        finally:
+            if old_od is None:
+                os.environ.pop("CAVEQIS_MCP_ON_DEMAND", None)
+            else:
+                os.environ["CAVEQIS_MCP_ON_DEMAND"] = old_od
+
+        # 2. Chinese keyword & risk/limit search_tools
+        zh_search = mcp_call("search_tools", query="几何", limit=5)["result"]["structuredContent"]
+        self.assertTrue(zh_search["ok"])
+        self.assertIn("prepare_geometry", {t["name"] for t in zh_search["tools"]})
+        write_only = mcp_call("search_tools", risk="write")["result"]["structuredContent"]
+        self.assertEqual({t["name"] for t in write_only["tools"]}, {"app_control", "caveqis_batch"})
+
+        # 3. Typed error kind + hint
+        bad = mcp_call("nonexistent_tool_xyz")
+        self.assertEqual(bad["error"]["code"], -32602)
+        self.assertEqual(bad["error"]["data"]["kind"], "unknown_tool")
+        self.assertIn("search_tools", bad["error"]["data"]["hint"])
+
+        # 4. caveqis_batch dry_run, $bind chaining, and $$ literal escape
+        dry = mcp_call(
+            "caveqis_batch",
+            dry_run=True,
+            steps=[
+                {"tool": "convert_units", "args": {"category": "length", "value": 3, "fromUnit": "km", "toUnit": "m"}, "bind": "dist"},
+                {"tool": "convert_units", "args": {"category": "length", "value": "$dist.result", "fromUnit": "m", "toUnit": "cm"}},
+            ],
+        )["result"]["structuredContent"]
+        self.assertTrue(dry["ok"])
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual(dry["stepCount"], 2)
+
+        run_batch = mcp_call(
+            "caveqis_batch",
+            steps=[
+                {"tool": "convert_units", "args": {"category": "length", "value": 3, "fromUnit": "km", "toUnit": "m"}, "bind": "dist"},
+                {"tool": "convert_units", "args": {"category": "length", "value": "$dist.result", "fromUnit": "m", "toUnit": "cm"}},
+                {"tool": "prepare_graph", "args": {"expressions": ["y = x^2"], "title": "$$Literal"}},
+            ],
+        )["result"]["structuredContent"]
+        self.assertTrue(run_batch["ok"])
+        self.assertEqual(run_batch["completed"], 3)
+        self.assertAlmostEqual(run_batch["results"][1]["result"]["result"], 300000.0)
+        self.assertEqual(run_batch["results"][2]["result"]["title"], "$Literal")
+
+        # 5. Auto-launch invokes _ensure_live_bridge when CAVEQIS_AUTO_LAUNCH=1
+        from unittest import mock
+        import caveqis_mcp
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_bridge = os.path.join(tmpdir, "missing.json")
+            with mock.patch.dict(os.environ, {"CAVEQIS_LIVE_BRIDGE_FILE": missing_bridge, "CAVEQIS_AUTO_LAUNCH": "1"}):
+                with mock.patch.object(
+                    caveqis_mcp, "_ensure_live_bridge",
+                    return_value={"ok": False, "launched": False, "reason": "executable_not_found", "hint": "Set CAVEQIS_APP_PATH"},
+                ) as mocked_launch:
+                    res = mcp_call("app_control", action="show")["result"]["structuredContent"]
+                    self.assertFalse(res["ok"])
+                    self.assertEqual(res["kind"], "launch_failed")
+                    self.assertEqual(res["bridge"]["launchReason"], "executable_not_found")
+                    mocked_launch.assert_called_once()
 
 
 if __name__ == "__main__":

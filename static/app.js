@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.8.0";
 const REPO_URL = "https://github.com/fengyundn/caveqis";
 const ISSUES_URL = "https://github.com/fengyundn/caveqis/issues";
 const RELEASES_URL = "https://github.com/fengyundn/caveqis/releases";
@@ -10,7 +10,14 @@ const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"
 const validDecimalPlaces = value => /^[0-9]{1,2}$/.test(value) && Number(value) <= 50;
 const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private mode or full storage. */ } },
+  set(key, value) {
+    try {
+      const raw = JSON.stringify(value);
+      localStorage.setItem(key, raw);
+      window.CaveqisDesktop?.setStorageItem?.(key, raw);
+      window.CaveqisPlatform?.setStorageItem?.(key, raw);
+    } catch { /* Private mode or full storage. */ }
+  },
 };
 let decimalPlaces = String(storage.get("caveqis-decimal-places", "6"));
 if (!validDecimalPlaces(decimalPlaces)) decimalPlaces = "6";
@@ -1937,6 +1944,23 @@ renderGuide();
 renderServiceState();
 let liveBridgeTimer = null;
 let liveBridgeBusy = false;
+let liveBridgeNeedsVisibleRedraw = false;
+
+function scheduleVisibleCanvasRedraw() {
+  if (!liveBridgeNeedsVisibleRedraw || document.hidden) return;
+  liveBridgeNeedsVisibleRedraw = false;
+  const repaint = () => {
+    window.dispatchEvent(new Event("resize"));
+    if (utilityPage === "graph" && typeof scheduleGraphDraw === "function") scheduleGraphDraw();
+    if (utilityPage === "geometry" && typeof drawGeometry === "function") drawGeometry();
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(repaint));
+  else setTimeout(repaint, 30);
+}
+window.addEventListener("caveqis-window-shown", scheduleVisibleCanvasRedraw);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) scheduleVisibleCanvasRedraw();
+});
 
 function captureLiveAppState() {
   return {
@@ -1948,6 +1972,7 @@ function captureLiveAppState() {
     graphMode: typeof graphMode === "string" ? graphMode : "2d",
     graphRows: typeof graphRows !== "undefined" && Array.isArray(graphRows) ? graphRows.map(r => r.text) : [],
     geometryCount: typeof geoObjects !== "undefined" && Array.isArray(geoObjects) ? geoObjects.length : 0,
+    windowHidden: Boolean(document.hidden),
     latestResult: latestResult || null,
   };
 }
@@ -1959,8 +1984,18 @@ async function handleLiveBridgeCommand(cmd) {
   let result = null;
   let errMsg = null;
   try {
-    if (action === "navigate" && typeof payload.page === "string") {
+    if (action === "show") {
+      if (window.CaveqisDesktop?.setWindowVisibility) {
+        await window.CaveqisDesktop.setWindowVisibility(true);
+      }
+      scheduleVisibleCanvasRedraw();
+    } else if (action === "hide") {
+      if (window.CaveqisDesktop?.setWindowVisibility) {
+        await window.CaveqisDesktop.setWindowVisibility(false);
+      }
+    } else if (action === "navigate" && typeof payload.page === "string") {
       navigate(payload.page);
+      if (document.hidden) liveBridgeNeedsVisibleRedraw = true;
       toast("已通过 MCP 切换页面");
     } else if (action === "plot_graph" && payload.document) {
       navigate("graph");
@@ -1971,6 +2006,7 @@ async function handleLiveBridgeCommand(cmd) {
           parsed.rows = [...cur.rows.filter(r => r.text.trim()), ...parsed.rows].slice(0, graphRowLimit);
         }
         applyGraphState(parsed, true);
+        if (document.hidden) liveBridgeNeedsVisibleRedraw = true;
         toast("已通过 MCP 绘制图表");
       } else {
         ok = false;
@@ -1980,7 +2016,10 @@ async function handleLiveBridgeCommand(cmd) {
       navigate("geometry");
       if (typeof applyGeometryDocument === "function") {
         ok = applyGeometryDocument(payload.document, payload.replace !== false);
-        if (ok) toast("已通过 MCP 更新几何画板");
+        if (ok) {
+          if (document.hidden) liveBridgeNeedsVisibleRedraw = true;
+          toast("已通过 MCP 更新几何画板");
+        }
       } else {
         ok = false;
         errMsg = "Geometry module unavailable";
@@ -2031,7 +2070,7 @@ async function handleLiveBridgeCommand(cmd) {
 }
 
 async function pollLiveBridgeOnce() {
-  if (document.hidden || liveBridgeBusy) return;
+  if (liveBridgeBusy) return;
   liveBridgeBusy = true;
   try {
     const res = await platformRequest("api/live/poll");

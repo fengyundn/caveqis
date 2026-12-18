@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, session, shell } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
-const { mkdtempSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const nodeNet = require("node:net");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
@@ -9,6 +9,10 @@ const readline = require("node:readline");
 
 const smokeOption = process.argv.find((arg) => arg.startsWith("--smoke-report="));
 const smokeReport = smokeOption?.slice("--smoke-report=".length);
+const startBackground = process.argv.includes("--background");
+const PREFERRED_PORT = 47831;
+const MAX_STORAGE_KEYS = 256;
+const MAX_STORAGE_BYTES = 2 * 1024 * 1024;
 let port = 0;
 let origin = "";
 const token = randomBytes(32).toString("hex");
@@ -21,18 +25,71 @@ let updateSession;
 let closing = false;
 let closeBehavior = process.platform === "linux" ? "quit" : "background";
 let windowLanguage = "en";
+let persistedStorage = null;
 
-function findFreePort() {
+function preferencesPath() {
+  return path.join(app.getPath("userData"), "preferences.json");
+}
+
+function loadPersistedStorage() {
+  if (persistedStorage !== null) return persistedStorage;
+  const loaded = {};
+  try {
+    const file = preferencesPath();
+    if (existsSync(file)) {
+      const raw = readFileSync(file, "utf8");
+      if (raw.length <= MAX_STORAGE_BYTES) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          let count = 0;
+          for (const [k, v] of Object.entries(parsed)) {
+            if (count >= MAX_STORAGE_KEYS) break;
+            if (typeof k === "string" && k.length > 0 && k.length <= 128 && typeof v === "string") {
+              loaded[k] = v;
+              count++;
+            }
+          }
+        }
+      }
+    }
+  } catch { /* Fall back to empty preferences on unreadable file. */ }
+  persistedStorage = loaded;
+  return persistedStorage;
+}
+
+function flushPersistedStorage() {
+  if (persistedStorage === null) return;
+  try {
+    const encoded = JSON.stringify(persistedStorage);
+    if (Buffer.byteLength(encoded, "utf8") > MAX_STORAGE_BYTES) return;
+    const file = preferencesPath();
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, encoded, "utf8");
+    renameSync(tmp, file);
+  } catch { /* Ignore non-fatal preference write failure. */ }
+}
+
+function probePort(candidate) {
   return new Promise((resolve, reject) => {
     const probe = nodeNet.createServer();
     probe.unref();
     probe.on("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
+    probe.listen(candidate, "127.0.0.1", () => {
       const address = probe.address();
       const freePort = typeof address === "object" && address ? address.port : 0;
       probe.close((closeErr) => (closeErr ? reject(closeErr) : resolve(freePort)));
     });
   });
+}
+
+async function findFreePort() {
+  if (!smokeReport) {
+    try {
+      return await probePort(PREFERRED_PORT);
+    } catch { /* Preferred port busy; fall back to an ephemeral loopback port. */ }
+  }
+  return probePort(0);
 }
 
 if (smokeReport) {
@@ -83,6 +140,25 @@ async function startEngine() {
   });
 }
 
+function stopEngine() {
+  const proc = engine;
+  engine = null;
+  if (!proc || proc.exitCode !== null) return;
+  const pid = proc.pid;
+  try {
+    proc.kill();
+  } catch { /* Ignore kill error if already exited. */ }
+  if (process.platform === "win32" && Number.isInteger(pid) && pid > 0) {
+    try {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 2500,
+      });
+    } catch { /* Process already exited. */ }
+  }
+}
+
 function fail(error) {
   if (closing) return;
   if (smokeReport) {
@@ -91,6 +167,7 @@ function fail(error) {
     dialog.showErrorBox("CAVEQIS", String(error));
   }
   markClosing();
+  stopEngine();
   app.exit(1);
 }
 
@@ -103,6 +180,7 @@ function restoreWindow() {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+  window.webContents?.executeJavaScript("window.dispatchEvent(new Event('caveqis-window-shown'))").catch(() => {});
 }
 
 function updateTrayMenu() {
@@ -326,6 +404,7 @@ async function openWindow() {
     icon: iconPath,
     webPreferences: {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false,
       preload: path.join(__dirname, "preload.cjs"),
     },
   });
@@ -349,8 +428,12 @@ async function openWindow() {
   window.once("closed", () => { window = null; });
   await window.loadURL(origin);
   if (!smokeReport) {
-    window.show();
-    await window.webContents.executeJavaScript("window.dispatchEvent(new Event('caveqis-window-shown'))");
+    if (startBackground) {
+      backgroundWindow();
+    } else {
+      window.show();
+      await window.webContents.executeJavaScript("window.dispatchEvent(new Event('caveqis-window-shown'))");
+    }
   } else {
     const result = await window.webContents.executeJavaScript(`(async () => {
       const response = await fetch("/api/calculate", {
@@ -502,6 +585,37 @@ if (!app.requestSingleInstanceLock()) {
       return { ok: false };
     }
   });
+  ipcMain.on("caveqis:storage-load-sync", (event) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+      event.returnValue = {};
+      return;
+    }
+    event.returnValue = { ...loadPersistedStorage() };
+  });
+  ipcMain.on("caveqis:storage-set", (event, key, value) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
+    if (typeof key !== "string" || !key || key.length > 128 || typeof value !== "string") return;
+    if (Buffer.byteLength(value, "utf8") > 512 * 1024) return;
+    const store = loadPersistedStorage();
+    if (!(key in store) && Object.keys(store).length >= MAX_STORAGE_KEYS) return;
+    store[key] = value;
+    flushPersistedStorage();
+  });
+  ipcMain.on("caveqis:storage-remove", (event, key) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
+    if (typeof key !== "string" || !key) return;
+    const store = loadPersistedStorage();
+    if (key in store) {
+      delete store[key];
+      flushPersistedStorage();
+    }
+  });
+  ipcMain.handle("caveqis:window-visibility", (event, visible) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
+    if (visible) restoreWindow();
+    else backgroundWindow();
+    return true;
+  });
   ipcMain.handle("caveqis:window-options", (event, behavior, language) => {
     if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
     if (!["background", "quit"].includes(behavior) || !["en", "zh"].includes(language)) return;
@@ -516,6 +630,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", markClosing);
+  app.on("before-quit", () => {
+    markClosing();
+    stopEngine();
+  });
+  app.on("will-quit", stopEngine);
   app.whenReady().then(openWindow).catch(fail);
 }

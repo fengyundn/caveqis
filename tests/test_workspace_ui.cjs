@@ -931,13 +931,13 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
       checkArgs.push(opts);
       return opts?.prerelease
         ? {
-            ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0-beta.1", releaseTag:"v2.8.0-beta.1",
-            releaseName:"CAVEQIS 2.8.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0-beta.1",
+            ok:true, currentVersion:"2.8.0", latestVersion:"2.9.0-beta.1", releaseTag:"v2.9.0-beta.1",
+            releaseName:"CAVEQIS 2.9.0 Beta 1", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.9.0-beta.1",
             prerelease:true, body:"### Highlights\n- Faster warmup\n- <script>alert(1)</script> safe text"
           }
         : {
-            ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0", releaseTag:"v2.8.0",
-            releaseName:"CAVEQIS 2.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0",
+            ok:true, currentVersion:"2.8.0", latestVersion:"2.9.0", releaseTag:"v2.9.0",
+            releaseName:"CAVEQIS 2.9.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.9.0",
             prerelease:false, body:"### What's New\n- Item A\n- Item B"
           };
     };
@@ -945,12 +945,12 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     const sidebarVersion = app.$("#sidebar-version-github");
     assert.ok(sidebarVersion);
     assert.ok(sidebarVersion.querySelector("svg.github-icon"));
-    assert.equal(app.$("#sidebar-bottom-version").textContent, "v2.7.0");
+    assert.equal(app.$("#sidebar-bottom-version").textContent, "v2.8.0");
     sidebarVersion.click();
     assert.equal(opened.at(-1), "https://github.com/fengyundn/caveqis");
 
     const updateBtn = app.$("#check-update-sidebar");
-    assert.match(updateBtn.textContent,/v2\.7\.0/);
+    assert.match(updateBtn.textContent,/v2\.8\.0/);
     const updateDialog = app.$("#update-dialog");
     updateDialog.showModal = () => { updateDialog.open = true; };
     updateDialog.close = () => { updateDialog.open = false; };
@@ -960,17 +960,17 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     assert.equal(updateDialog.open,true);
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, false);
-    assert.match(app.$("#update-title").textContent,/New version found: v2\.8\.0/);
+    assert.match(app.$("#update-title").textContent,/New version found: v2\.9\.0/);
     assert.match(app.$("#update-mode-subtitle").textContent,/Local update/);
     assert.equal(app.$("#update-notes-panel").hidden, false);
     assert.match(app.$("#update-notes-content").textContent,/Item A/);
     assert.equal(app.$("#update-cancel").hidden, false);
     assert.equal(app.$("#update-download-latest").hidden, false);
     app.$("#update-download-latest").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v2.8.0/CAVEQIS-Setup-2.8.0-win-x64.exe");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/download/v2.9.0/CAVEQIS-Setup-2.9.0-win-x64.exe");
     assert.equal(app.$("#update-open-release").hidden,false);
     app.$("#update-open-release").click();
-    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0");
+    assert.equal(opened.at(-1),"https://github.com/fengyundn/caveqis/releases/tag/v2.9.0");
 
     // Enable Pre-Release, close dialog, reopen dialog -> checks pre-releases and sanitizes Markdown notes.
     const preToggle = app.$("#update-prerelease");
@@ -983,20 +983,20 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(checkArgs.at(-1).prerelease, true);
-    assert.match(app.$("#update-title").textContent,/2\.8\.0-beta\.1/);
+    assert.match(app.$("#update-title").textContent,/2\.9\.0-beta\.1/);
     assert.equal(app.$("#update-prerelease-badge").hidden, false);
     assert.equal(app.$("#update-notes-content").querySelector("script"), null);
     assert.match(app.$("#update-notes-content").textContent, /<script>alert\(1\)<\/script>/);
 
     app.window.CaveqisDesktop.checkUpdate = async () => ({
-      ok:true, currentVersion:"2.7.0", latestVersion:"2.7.0", releaseTag:"v2.7.0",
-      releaseName:"CAVEQIS 2.7.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.7.0",
+      ok:true, currentVersion:"2.8.0", latestVersion:"2.8.0", releaseTag:"v2.8.0",
+      releaseName:"CAVEQIS 2.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0",
       prerelease:false, body:""
     });
     updateBtn.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(app.$("#update-download-latest").hidden,true);
-    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v2.7.0");
+    assert.equal(app.$("#update-status-detail").textContent,"Latest version: v2.8.0");
 
     const aboutDialog = app.$("#about-dialog");
     aboutDialog.showModal = () => { aboutDialog.open = true; };
@@ -1022,8 +1022,8 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
   try {
     android.window.CaveqisPlatform.openExternal = url => androidOpened.push(url);
     android.window.CaveqisPlatform.checkUpdate = async () => ({
-      ok:true, currentVersion:"2.7.0", latestVersion:"2.8.0", releaseTag:"v2.8.0",
-      releaseName:"CAVEQIS 2.8.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.8.0",
+      ok:true, currentVersion:"2.8.0", latestVersion:"2.9.0", releaseTag:"v2.9.0",
+      releaseName:"CAVEQIS 2.9.0", releaseUrl:"https://github.com/fengyundn/caveqis/releases/tag/v2.9.0",
       prerelease:false, body:"- Android update notes"
     });
     const updateDialog = android.$("#update-dialog");
@@ -1032,7 +1032,7 @@ test("sidebar check for updates auto-checks with GitHub version badges, Pre-Rele
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(android.$("#update-download-latest").hidden, false);
     android.$("#update-download-latest").click();
-    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v2.8.0/CAVEQIS-2.8.0-android-arm64-v8a.apk");
+    assert.equal(androidOpened.at(-1), "https://github.com/fengyundn/caveqis/releases/download/v2.9.0/CAVEQIS-2.9.0-android-arm64-v8a.apk");
   } finally {android.close();}
 });
 
@@ -1490,4 +1490,27 @@ test("v2.7.0 parity polish: visual formula mode, desktop keypad collapse, pinpoi
     desk.$("#geo-add-expr-pt").click();
     assert.ok(Number(desk.$("#geo-object-count").textContent) >= 9);
   } finally { desk.close(); }
+});
+
+test("v2.8.0: non-sticky desktop canvases, persistent desktop/iOS storage mirroring, and background live bridge polling", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const styleCss = fs.readFileSync(path.join(__dirname, "..", "static", "style.css"), "utf8");
+  assert.doesNotMatch(styleCss, /\.graph-chart-card\s*\{[^}]*position:\s*sticky/s);
+  assert.doesNotMatch(styleCss, /\.geo-canvas-card\s*\{[^}]*position:\s*sticky/s);
+
+  // Desktop persistent storage mirrors language & settings via CaveqisDesktop.setStorageItem
+  const saved = {};
+  const desk = workspace({ desktop: true });
+  try {
+    desk.window.CaveqisDesktop.setStorageItem = (k, v) => { saved[k] = v; };
+    desk.setLanguage("zh");
+    assert.equal(saved["shuyan-language"], JSON.stringify("zh"));
+  } finally { desk.close(); }
+
+  // Live bridge continues polling and executing plot_graph while document.hidden === true (background tray)
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+  assert.doesNotMatch(appJs, /if\s*\(\s*document\.hidden\s*\|\|\s*liveBridgeBusy\s*\)/);
+  assert.match(appJs, /action === "show"/);
+  assert.match(appJs, /action === "hide"/);
 });

@@ -1,5 +1,33 @@
 (() => {
   "use strict";
+  function hydratePersistentStorage() {
+    try {
+      const persisted = window.CaveqisDesktop?.loadStorageSync?.() ?? window.__caveqisBootstrapStorage;
+      if (persisted && typeof persisted === "object") {
+        for (const [key, value] of Object.entries(persisted)) {
+          if (typeof key === "string" && typeof value === "string") {
+            localStorage.setItem(key, value);
+          }
+        }
+        // Seed native storage from any existing localStorage keys (e.g. first launch after upgrade).
+        const mirror = window.CaveqisDesktop?.setStorageItem
+          ? (k, v) => window.CaveqisDesktop.setStorageItem(k, v)
+          : (window.CaveqisPlatform?.setStorageItem ? (k, v) => window.CaveqisPlatform.setStorageItem(k, v) : null);
+        if (mirror) {
+          for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key || Object.hasOwn(persisted, key)) continue;
+            if (key.startsWith("caveqis-") || key.startsWith("shuyan-")) {
+              const raw = localStorage.getItem(key);
+              if (typeof raw === "string") mirror(key, raw);
+            }
+          }
+        }
+      }
+    } catch { /* Ignore storage hydration errors in restricted environments. */ }
+  }
+  hydratePersistentStorage();
+
   function preference(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
     catch { return fallback; }

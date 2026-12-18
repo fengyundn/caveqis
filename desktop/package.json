@@ -1,7 +1,7 @@
 {
   "name": "caveqis",
   "productName": "CAVEQIS",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "private": true,
   "description": "CAVEQIS offline mathematical toolbox",
   "homepage": "https://github.com/fengyundn/caveqis",
@@ -61,7 +61,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "installerIcon": ".build/caveqis.ico",
-      "uninstallerIcon": ".build/caveqis.ico"
+      "uninstallerIcon": ".build/caveqis.ico",
+      "include": "installer.nsh"
     }
   }
 }

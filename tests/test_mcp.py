@@ -58,14 +58,16 @@ class ToolTests(unittest.TestCase):
         )
         initialized, listed = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(result.stderr, b"")
-        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.7.0")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "2.8.0")
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-11-25")
-        # Default stdio mode exposes 4 lightweight on-demand entry tools.
+        self.assertIn("search_tools", initialized["result"].get("instructions", ""))
+        self.assertIn("caveqis_batch", initialized["result"].get("instructions", ""))
+        # Default stdio mode exposes 5 lightweight on-demand entry tools (AutoCAD MCP paradigm).
         self.assertEqual(
             {entry["name"] for entry in listed["result"]["tools"]},
-            {"search_tools", "describe_tool", "call_tool", "app_control"},
+            {"search_tools", "describe_tool", "call_tool", "app_control", "caveqis_batch"},
         )
-        # --all-tools exposes the full 17-tool catalog.
+        # --all-tools (or CAVEQIS_MCP_ON_DEMAND=0) exposes the full 18-tool catalog.
         full_run = subprocess.run(
             [sys.executable, str(program), "--all-tools"], input=b"\n".join(messages) + b"\n",
             capture_output=True, check=True, timeout=20,
@@ -76,7 +78,7 @@ class ToolTests(unittest.TestCase):
             "determinant", "solve_matrix_equation", "batch_calculate",
             "convert_units", "date_calculate", "prepare_graph",
             "geometry_calculate", "prepare_geometry", "evaluate_table",
-            "statistics_number_theory", "app_control", "list_capabilities",
+            "statistics_number_theory", "app_control", "caveqis_batch", "list_capabilities",
         }
         self.assertEqual({entry["name"] for entry in full_listed["result"]["tools"]}, expected_tools)
 
@@ -136,10 +138,10 @@ class ToolTests(unittest.TestCase):
 
         caps = call("list_capabilities", section="all")["result"]["structuredContent"]
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["version"], "2.7.0")
+        self.assertEqual(caps["version"], "2.8.0")
         self.assertIn("temperature", caps["units"])
         self.assertIn("calculate", caps["categories"])
-        self.assertEqual(len(caps["tools"]), 17)
+        self.assertEqual(len(caps["tools"]), 18)
 
     def test_v2_english_defaults_steps_and_field_errors(self):
         # Default MCP output is English with optional lang="zh" and key intermediate steps.
@@ -226,7 +228,7 @@ class MobileTransportTests(unittest.TestCase):
         self.assertEqual(post(headers, Host="example.test")[0], 403)
         status, result = post(headers)
         self.assertEqual(status, 200)
-        self.assertEqual(len(json.loads(result)["result"]["tools"]), 4)
+        self.assertEqual(len(json.loads(result)["result"]["tools"]), 5)
         client.request("GET", url.path, headers=headers)
         result = client.getresponse()
         self.assertEqual(result.status, 405)

@@ -264,7 +264,7 @@ def preview_android_shell():
   <meta charset="UTF-8">
   <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAVEQIS 2.7.0 · Android 实时预览</title>
+  <title>CAVEQIS 2.8.0 · Android 实时预览</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
@@ -286,7 +286,7 @@ def preview_android_shell():
 <body>
   <div class="stage">
     <div class="toolbar">
-      <span><strong>CAVEQIS 2.7.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
+      <span><strong>CAVEQIS 2.8.0</strong> · Android 版实时交互预览（同款 android.css 与滑块同屏布局）</span>
       <a class="pill" href="/">切换到桌面版视图</a>
       <a class="pill" href="/?platform=android#graph" target="android-frame">直接看图表+3D+滑块</a>
       <a class="pill" href="/?platform=android#geometry" target="android-frame">直接看几何画板</a>
@@ -304,14 +304,15 @@ def preview_android_shell():
 
 @app.get("/api/health")
 def health():
-    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="2.7.0", liveBridge=True)
+    return jsonify(ok=True, engine="SymPy", timeout=TIMEOUT, version="2.8.0", liveBridge=True)
 
 
 # ---------------------------------------------------------------------------
 # Authenticated Loopback Live App Control Bridge (for MCP -> Running UI)
 # ---------------------------------------------------------------------------
 _LIVE_BRIDGE_TOKEN = secrets.token_urlsafe(32)
-_LIVE_ALLOWED_ACTIONS = frozenset({"calculate", "plot_graph", "draw_geometry", "navigate", "get_state"})
+_LIVE_ALLOWED_ACTIONS = frozenset({"calculate", "plot_graph", "draw_geometry", "navigate", "get_state", "show", "hide"})
+_LIVE_ACTIVE_WINDOW_SECONDS = 8.0
 _live_lock = threading.Lock()
 _live_queue: collections.deque = collections.deque(maxlen=20)
 _live_pending: dict[str, tuple[threading.Event, dict | None]] = {}
@@ -342,7 +343,7 @@ def register_live_bridge(host: str, port: int) -> None:
             "url": f"http://{host}:{int(port)}",
             "token": _LIVE_BRIDGE_TOKEN,
             "pid": os.getpid(),
-            "version": "2.7.0",
+            "version": "2.8.0",
         })
         tmp = path.with_suffix(".tmp")
         tmp.write_text(payload, encoding="utf-8")
@@ -384,6 +385,21 @@ def _is_loopback_host() -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+@app.get("/api/live/status")
+def live_bridge_status():
+    if not _is_loopback_request() or not _is_loopback_host() or request.headers.get("Origin"):
+        return jsonify(ok=False, error="Forbidden"), 403
+    auth = request.headers.get("Authorization", "")
+    expected = "Bearer " + _LIVE_BRIDGE_TOKEN
+    if not secrets.compare_digest(auth.encode("latin-1", "ignore"), expected.encode("ascii")):
+        return jsonify(ok=False, error="Unauthorized"), 401
+    now = time.monotonic()
+    with _live_lock:
+        age = (now - _live_last_poll) if _live_last_poll > 0 else None
+        active = age is not None and age < _LIVE_ACTIVE_WINDOW_SECONDS
+    return jsonify(ok=True, active=active, lastPollAge=round(age, 3) if age is not None else None, version="2.8.0")
+
+
 @app.post("/api/live/command")
 def live_bridge_command():
     if not _is_loopback_request() or not _is_loopback_host() or request.headers.get("Origin"):
@@ -417,7 +433,7 @@ def live_bridge_command():
         if len(_live_cmd_times) >= 120:
             return jsonify(ok=False, error="Live command rate limit exceeded"), 429
         _live_cmd_times.append(now)
-        active = (now - _live_last_poll) < 4.5
+        active = (now - _live_last_poll) < _LIVE_ACTIVE_WINDOW_SECONDS
         if not active:
             return jsonify(ok=True, delivered=False, reason="no_active_client"), 200
         _live_pending[cmd_id] = (wait_event, None)
@@ -620,7 +636,7 @@ def check_update():
     if not allowed:
         return jsonify(ok=False, error="检查更新过于频繁，请稍后再试。"), 429
 
-    current_version = "2.7.0"
+    current_version = "2.8.0"
     user_agent = f"CAVEQIS/{current_version}"
 
     class _StrictGithubRedirect(urllib.request.HTTPRedirectHandler):
